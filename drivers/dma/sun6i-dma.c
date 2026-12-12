@@ -1139,31 +1139,35 @@ static enum dma_status sun6i_dma_tx_status(struct dma_chan *chan,
 					   struct dma_tx_state *state)
 {
 	struct sun6i_vchan *vchan = to_sun6i_vchan(chan);
-	struct sun6i_pchan *pchan = vchan->phy;
+	struct sun6i_pchan *pchan;
 	struct sun6i_dma_lli *lli;
 	struct virt_dma_desc *vd;
 	enum dma_status ret;
 	unsigned long flags;
 	size_t bytes = 0;
 
-	ret = dma_cookie_status(chan, cookie, state);
-	if (ret == DMA_COMPLETE || !state)
-		return ret;
+	if (!state)
+		return dma_cookie_status(chan, cookie, NULL);
 
 	spin_lock_irqsave(&vchan->vc.lock, flags);
+	ret = dma_cookie_status(chan, cookie, state);
+	if (ret == DMA_COMPLETE)
+		goto out;
 
+	/* Completion or termination can release the physical channel. */
+	pchan = vchan->phy;
 	vd = vchan_find_desc(&vchan->vc, cookie);
 
 	if (vd) {
 		struct sun6i_desc *txd = to_sun6i_desc(&vd->tx);
 		for (lli = txd->v_lli; lli != NULL; lli = lli->v_lli_next)
 			bytes += lli->len;
-	} else if (!pchan || !pchan->desc) {
-		bytes = 0;
-	} else {
+	} else if (pchan && pchan->desc && !pchan->done &&
+		   pchan->desc->vd.tx.cookie == cookie) {
 		bytes = sun6i_get_chan_size(pchan);
 	}
 
+out:
 	spin_unlock_irqrestore(&vchan->vc.lock, flags);
 
 	dma_set_residue(state, bytes);
