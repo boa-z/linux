@@ -70,6 +70,8 @@ static void d21x_config(struct d21x *pc, unsigned int offset, u32 mask, u32 val)
 }
 
 static const unsigned int uart0_pins[] = { 0, 1 };
+static const unsigned int lvds1_pins[] = { 40, 41, 42, 43, 44, 45, 46, 47, 48, 49 };
+static const unsigned int i2c3_pins[] = { 10, 11 };
 static const unsigned int sdmc1_pins[] = { 24, 25, 26, 27, 28, 29, 30 };
 static const unsigned int spi0_pins[] = { 12, 13, 14, 15, 16, 17 };
 
@@ -80,6 +82,8 @@ static const struct {
 	u8 mux;
 } groups[] = {
 	{ "uart0", uart0_pins, ARRAY_SIZE(uart0_pins), 5 },
+	{ "lvds1", lvds1_pins, ARRAY_SIZE(lvds1_pins), 3 },
+	{ "i2c3", i2c3_pins, ARRAY_SIZE(i2c3_pins), 4 },
 	{ "sdmc1", sdmc1_pins, ARRAY_SIZE(sdmc1_pins), 2 },
 	{ "spi0", spi0_pins, ARRAY_SIZE(spi0_pins), 3 },
 };
@@ -111,11 +115,15 @@ static const struct pinctrl_ops d21x_pctl_ops = {
 };
 
 static const char * const uart0_groups[] = { "uart0" };
+static const char * const lvds1_groups[] = { "lvds1" };
+static const char * const i2c3_groups[] = { "i2c3" };
 static const char * const sdmc1_groups[] = { "sdmc1" };
 static const char * const spi0_groups[] = { "spi0" };
 
 static const struct pinfunction functions[] = {
 	PINCTRL_PINFUNCTION("uart0", uart0_groups, ARRAY_SIZE(uart0_groups)),
+	PINCTRL_PINFUNCTION("lvds1", lvds1_groups, ARRAY_SIZE(lvds1_groups)),
+	PINCTRL_PINFUNCTION("i2c3", i2c3_groups, ARRAY_SIZE(i2c3_groups)),
 	PINCTRL_PINFUNCTION("sdmc1", sdmc1_groups, ARRAY_SIZE(sdmc1_groups)),
 	PINCTRL_PINFUNCTION("spi0", spi0_groups, ARRAY_SIZE(spi0_groups)),
 };
