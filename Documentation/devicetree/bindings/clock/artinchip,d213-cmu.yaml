@@ -19,8 +19,10 @@ properties:
   reg:
     maxItems: 1
   clocks:
-    description: External 24 MHz oscillator
-    maxItems: 1
+    minItems: 1
+    items:
+      - description: External 24 MHz oscillator
+      - description: 32768 Hz RTC oscillator
   '#clock-cells':
     const: 1
   '#reset-cells':
