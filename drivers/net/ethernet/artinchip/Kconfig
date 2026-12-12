@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config NET_VENDOR_ARTINCHIP
+	bool "ArtInChip devices"
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	default y
+	help
+	  Select this option to see the Ethernet drivers for ArtInChip
+	  systems. Each supported controller has its own option below.
+
+	  Choosing N hides these options. Choosing Y alone does not add
+	  any Ethernet drivers to the kernel.
+
+if NET_VENDOR_ARTINCHIP
+
+config ARTINCHIP_D21X_GMAC
+	tristate "ArtInChip D21x Ethernet MAC"
+	depends on OF && HAS_DMA
+	select MFD_SYSCON
+	select PHYLIB
+	help
+	  Support the integrated Ethernet MAC on ArtInChip D213 SoCs
+	  using an external 10/100 Mbps RMII PHY. The driver provides an
+	  MDIO bus to configure the PHY and monitor link state.
+
+	  To build this driver as a module, choose M here. The module
+	  will be called artinchip-d21x-gmac.
+
+endif
