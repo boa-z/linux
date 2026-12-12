@@ -47,6 +47,9 @@ static const u16 d21x_regs[] = {
 	[D213_GMAC0] = 0x440,
 	[D213_CAN0] = 0x980,
 	[D213_CAN1] = 0x984,
+	[D213_ADCIM] = 0x9a0,
+	[D213_GPAI] = 0x9a4,
+	[D213_GE] = 0x8c4,
 };
 
 struct d21x_cmu {
@@ -180,10 +183,11 @@ static struct clk_hw *d21x_module(struct device *dev, struct d21x_cmu *cmu,
 				  struct clk_hw *parent, unsigned int id,
 				  const char *div, const char *bus, const char *name)
 {
+	const struct clk_parent_data source = { .hw = parent, .index = 0 };
 	void __iomem *reg = cmu->base + d21x_regs[id];
 	struct clk_hw *hw;
 
-	hw = devm_clk_hw_register_divider_parent_hw(dev, div, parent, 0, reg, 0, 5,
+	hw = devm_clk_hw_register_divider_parent_data(dev, div, &source, 0, reg, 0, 5,
 						   0, &cmu->lock);
 	if (IS_ERR(hw))
 		return hw;
@@ -363,7 +367,7 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	int ret;
 
 	cmu = devm_kzalloc(dev, sizeof(*cmu), GFP_KERNEL);
-	data = devm_kzalloc(dev, struct_size(data, hws, D213_CAN1 + 1), GFP_KERNEL);
+	data = devm_kzalloc(dev, struct_size(data, hws, D213_GE + 1), GFP_KERNEL);
 	if (!cmu || !data)
 		return -ENOMEM;
 	spin_lock_init(&cmu->lock);
@@ -384,7 +388,7 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	if (IS_ERR(ahb))
 		return PTR_ERR(ahb);
 
-	data->num = D213_CAN1 + 1;
+	data->num = D213_GE + 1;
 	/* D213 APB1 is wired directly to the 24 MHz oscillator. */
 	data->hws[D213_I2C3] = devm_clk_hw_register_gate_parent_data(dev, "i2c3", &osc, 0,
 			cmu->base + d21x_regs[D213_I2C3], 12, 0, &cmu->lock);
@@ -404,6 +408,11 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 			cmu->base + d21x_regs[D213_CAN0], 12, 0, &cmu->lock);
 	data->hws[D213_CAN1] = devm_clk_hw_register_gate_parent_data(dev, "can1", &osc, 0,
 			cmu->base + d21x_regs[D213_CAN1], 12, 0, &cmu->lock);
+	data->hws[D213_GE] = d21x_module(dev, cmu, int1, D213_GE, "ge-div", "ge-bus", "ge");
+	data->hws[D213_GPAI] = devm_clk_hw_register_gate_parent_data(dev, "gpai", &osc, 0,
+			cmu->base + d21x_regs[D213_GPAI], 12, 0, &cmu->lock);
+	data->hws[D213_ADCIM] = d21x_module(dev, cmu, NULL, D213_ADCIM, "adcim-div",
+					   "adcim-bus", "adcim");
 	data->hws[D213_DE] = d21x_module(dev, cmu, int1, D213_DE, "de-div", "de-bus", "de");
 	sclk = d21x_display(dev, cmu, NULL);
 	if (IS_ERR(sclk))
