@@ -56,6 +56,15 @@ config PHY_AIROHA_PCIE
 	  This driver create the basic PHY instance and provides initialize
 	  callback for PCIe GEN3 port.
 
+config PHY_ARTINCHIP_D213_USB
+	tristate "ArtInChip D213 USB1 host PHY"
+	depends on OF && (ARCH_ARTINCHIP || COMPILE_TEST)
+	select GENERIC_PHY
+	select MFD_SYSCON
+	help
+	  Enable the integrated USB 2.0 PHY shared by the EHCI and OHCI
+	  controllers on the host-only USB1 port of the ArtInChip D213.
+
 config PHY_CAN_TRANSCEIVER
 	tristate "CAN transceiver PHY"
 	select GENERIC_PHY
