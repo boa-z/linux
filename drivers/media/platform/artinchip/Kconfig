@@ -13,3 +13,17 @@ config VIDEO_ARTINCHIP_D213_VE
 
 	  To build this driver as a module, choose M here. The module
 	  will be called d213-ve.
+
+config VIDEO_ARTINCHIP_D213_GE
+	tristate "ArtInChip D213 graphics engine"
+	depends on V4L_MEM2MEM_DRIVERS && VIDEO_DEV && OF
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	select V4L2_MEM2MEM_DEV
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Enable the V4L2 memory-to-memory driver for the ArtInChip D213
+	  graphics engine. It rotates images with BGRA byte order using
+	  the standard V4L2 rotation control.
+
+	  To build this driver as a module, choose M here. The module
+	  will be called d213-ge.
