@@ -154,13 +154,9 @@ static inline void sun6i_spi_disable_interrupt(struct sun6i_spi *sspi, u32 mask)
 	sun6i_spi_write(sspi, SUN6I_INT_CTL_REG, reg);
 }
 
-static inline void sun6i_spi_drain_fifo(struct sun6i_spi *sspi)
+static inline void sun6i_spi_drain_fifo(struct sun6i_spi *sspi, u32 len)
 {
-	u32 len;
 	u8 byte;
-
-	/* See how much data is available */
-	len = sun6i_spi_get_rx_fifo_count(sspi);
 
 	while (len--) {
 		byte = readb(sspi->base_addr + SUN6I_RXDATA_REG);
@@ -527,7 +523,13 @@ static int sun6i_spi_transfer_one(struct spi_controller *host,
 						msecs_to_jiffies(tx_time));
 
 	if (!use_dma) {
-		sun6i_spi_drain_fifo(sspi);
+		u32 count = sun6i_spi_get_rx_fifo_count(sspi);
+
+		/* D213 completes each PIO chunk with all RX data in the FIFO. */
+		if (sspi->cfg->fifo_bursts && rx_len && count != rx_len)
+			ret = -EIO;
+		else
+			sun6i_spi_drain_fifo(sspi, count);
 	} else {
 		if (time_left && rx_len) {
 			/*
@@ -553,11 +555,10 @@ static int sun6i_spi_transfer_one(struct spi_controller *host,
 	sun6i_spi_write(sspi, SUN6I_INT_CTL_REG, 0);
 
 	if (sspi->cfg->fifo_bursts) {
-		if (use_dma) {
+		if (use_dma)
 			sun6i_spi_write(sspi, SUN6I_FIFO_CTL_REG, 0);
-			if (sun6i_spi_read(sspi, SUN6I_INT_STA_REG) & D21X_INT_RX_ERR)
-				ret = -EIO;
-		}
+		if (!ret && (sun6i_spi_read(sspi, SUN6I_INT_STA_REG) & D21X_INT_RX_ERR))
+			ret = -EIO;
 		if (ret) {
 			/* A stalled exchange ignores the next XCH until reset. */
 			synchronize_irq(sspi->irq);
@@ -596,7 +597,7 @@ static irqreturn_t sun6i_spi_handler(int irq, void *dev_id)
 
 	/* Receive FIFO 3/4 full */
 	if (status & SUN6I_INT_CTL_RF_RDY) {
-		sun6i_spi_drain_fifo(sspi);
+		sun6i_spi_drain_fifo(sspi, sun6i_spi_get_rx_fifo_count(sspi));
 		/* Only clear the interrupt _after_ draining the FIFO */
 		sun6i_spi_write(sspi, SUN6I_INT_STA_REG, SUN6I_INT_CTL_RF_RDY);
 		return IRQ_HANDLED;
