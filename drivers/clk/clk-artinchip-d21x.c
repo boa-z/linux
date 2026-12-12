@@ -55,6 +55,8 @@ static const u16 d21x_regs[] = {
 	[D213_ADCIM] = 0x9a0,
 	[D213_GPAI] = 0x9a4,
 	[D213_GE] = 0x8c4,
+	[D213_DVP] = 0x890,
+	[D213_PWM] = 0x990,
 	[D213_I2S0] = 0x820,
 	[D213_I2S1] = 0x824,
 };
@@ -500,7 +502,7 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	int ret;
 
 	cmu = devm_kzalloc(dev, sizeof(*cmu), GFP_KERNEL);
-	data = devm_kzalloc(dev, struct_size(data, hws, D213_I2S1_APB + 1), GFP_KERNEL);
+	data = devm_kzalloc(dev, struct_size(data, hws, D213_PWM + 1), GFP_KERNEL);
 	if (!cmu || !data)
 		return -ENOMEM;
 	spin_lock_init(&cmu->lock);
@@ -521,7 +523,7 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	if (IS_ERR(ahb))
 		return PTR_ERR(ahb);
 
-	data->num = D213_I2S1_APB + 1;
+	data->num = D213_PWM + 1;
 	data->hws[D213_I2S0] = d21x_i2s(dev, cmu, D213_I2S0);
 	data->hws[D213_I2S1] = d21x_i2s(dev, cmu, D213_I2S1);
 	data->hws[D213_I2S0_APB] =
@@ -552,6 +554,8 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	data->hws[D213_CAN1] = devm_clk_hw_register_gate_parent_data(dev, "can1", &osc, 0,
 			cmu->base + d21x_regs[D213_CAN1], 12, 0, &cmu->lock);
 	data->hws[D213_GE] = d21x_module(dev, cmu, int1, D213_GE, "ge-div", "ge-bus", "ge");
+	data->hws[D213_DVP] = d21x_module(dev, cmu, int1, D213_DVP, "dvp-div", "dvp-bus", "dvp");
+	data->hws[D213_PWM] = d21x_module(dev, cmu, int1, D213_PWM, "pwm-div", "pwm-bus", "pwm");
 	data->hws[D213_GPAI] = devm_clk_hw_register_gate_parent_data(dev, "gpai", &osc, 0,
 			cmu->base + d21x_regs[D213_GPAI], 12, 0, &cmu->lock);
 	data->hws[D213_ADCIM] = d21x_module(dev, cmu, NULL, D213_ADCIM, "adcim-div",
