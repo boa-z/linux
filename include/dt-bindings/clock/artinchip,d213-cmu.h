@@ -9,5 +9,13 @@
 
 #define D213_DMA	3
 #define D213_SDMC1	4
+#define D213_I2C3	5
+#define D213_RTC	6
+#define D213_USBH1	7
+#define D213_USBPHY1	8
+#define D213_DE		9
+#define D213_PIX	10
+#define D213_LVDS	11
+#define D213_SCLK	12
 
 #endif
