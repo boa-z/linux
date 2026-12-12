@@ -1775,7 +1775,8 @@ static int spinand_detect(struct spinand_device *spinand)
 	}
 
 	dev_info(&spinand->spimem->spi->dev,
-		 "%s SPI NAND was found.\n", spinand->manufacturer->name);
+		 "%s SPI NAND was found. ID: %*phN\n", spinand->manufacturer->name,
+		 spinand->id.len, spinand->id.data);
 	dev_info(&spinand->spimem->spi->dev,
 		 "%llu MiB, block size: %zu KiB, page size: %zu, OOB size: %u\n",
 		 nanddev_size(nand) >> 20, nanddev_eraseblock_size(nand) >> 10,
