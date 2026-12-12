@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config VIDEO_ARTINCHIP_D213_VE
+	tristate "ArtInChip D213 video engine"
+	depends on V4L_MEM2MEM_DRIVERS && VIDEO_DEV && OF
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	select V4L2_MEM2MEM_DEV
+	select V4L2_JPEG_HELPER
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Enable the V4L2 memory-to-memory driver for the ArtInChip D213
+	  video engine. It decodes baseline JPEG images with 4:2:0 chroma
+	  sampling into NV12 buffers.
+
+	  To build this driver as a module, choose M here. The module
+	  will be called d213-ve.
