@@ -45,6 +45,8 @@ static const u16 d21x_regs[] = {
 	[D213_VE] = 0x8c8,
 	[D213_SYSCFG] = 0x800,
 	[D213_GMAC0] = 0x440,
+	[D213_CAN0] = 0x980,
+	[D213_CAN1] = 0x984,
 };
 
 struct d21x_cmu {
@@ -330,6 +332,25 @@ static struct clk_hw *d21x_display(struct device *dev, struct d21x_cmu *cmu,
 	return ret ? ERR_PTR(ret) : &clk->hw;
 }
 
+/* On the demo board CLK_OUT2 supplies the RMII PHY. Do not reparent
+ * a running output or use it to retune the display or audio PLL.
+ */
+static struct clk_hw *d21x_out2(struct device *dev, struct d21x_cmu *cmu,
+				struct clk_hw *int1)
+{
+	void __iomem *reg = cmu->base + 0xe8;
+	struct clk_hw *div;
+
+	if (readl(reg) & GENMASK(14, 12))
+		return NULL;
+	div = devm_clk_hw_register_divider_parent_hw(dev, "out2-div", int1, 0,
+						    reg, 0, 8, 0, &cmu->lock);
+	if (IS_ERR(div))
+		return div;
+	return devm_clk_hw_register_gate_parent_hw(dev, "out2", div, CLK_SET_RATE_PARENT,
+						 reg, 16, 0, &cmu->lock);
+}
+
 static int d21x_cmu_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -342,7 +363,7 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	int ret;
 
 	cmu = devm_kzalloc(dev, sizeof(*cmu), GFP_KERNEL);
-	data = devm_kzalloc(dev, struct_size(data, hws, D213_GMAC0 + 1), GFP_KERNEL);
+	data = devm_kzalloc(dev, struct_size(data, hws, D213_CAN1 + 1), GFP_KERNEL);
 	if (!cmu || !data)
 		return -ENOMEM;
 	spin_lock_init(&cmu->lock);
@@ -363,7 +384,7 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	if (IS_ERR(ahb))
 		return PTR_ERR(ahb);
 
-	data->num = D213_GMAC0 + 1;
+	data->num = D213_CAN1 + 1;
 	/* D213 APB1 is wired directly to the 24 MHz oscillator. */
 	data->hws[D213_I2C3] = devm_clk_hw_register_gate_parent_data(dev, "i2c3", &osc, 0,
 			cmu->base + d21x_regs[D213_I2C3], 12, 0, &cmu->lock);
@@ -378,6 +399,11 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	data->hws[D213_VE] = d21x_module(dev, cmu, int1, D213_VE, "ve-div", "ve-bus", "ve");
 	data->hws[D213_GMAC0] = d21x_module(dev, cmu, int1, D213_GMAC0, "gmac0-div",
 					   "gmac0-bus", "gmac0");
+	data->hws[D213_CLK_OUT2] = d21x_out2(dev, cmu, int1);
+	data->hws[D213_CAN0] = devm_clk_hw_register_gate_parent_data(dev, "can0", &osc, 0,
+			cmu->base + d21x_regs[D213_CAN0], 12, 0, &cmu->lock);
+	data->hws[D213_CAN1] = devm_clk_hw_register_gate_parent_data(dev, "can1", &osc, 0,
+			cmu->base + d21x_regs[D213_CAN1], 12, 0, &cmu->lock);
 	data->hws[D213_DE] = d21x_module(dev, cmu, int1, D213_DE, "de-div", "de-bus", "de");
 	sclk = d21x_display(dev, cmu, NULL);
 	if (IS_ERR(sclk))
