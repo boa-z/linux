@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+#include <dt-bindings/clock/artinchip,d21x-cmu.h>
+
+/ {
+	osc24m: clock-24000000 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24000000>;
+	};
+
+	soc {
+		cmu: clock-controller@18020000 {
+			compatible = "artinchip,d21x-cmu";
+			reg = <0 0x18020000 0 0x1000>;
+			clocks = <&osc24m>;
+			#clock-cells = <1>;
+			#reset-cells = <1>;
+		};
+
+		pinctrl: pinctrl@18700000 {
+			compatible = "artinchip,d21x-pinctrl";
+			reg = <0 0x18700000 0 0x1000>;
+			clocks = <&cmu D21X_GPIO>;
+			resets = <&cmu D21X_GPIO>;
+			interrupt-parent = <&plic>;
+			interrupts = <68>, <69>, <70>, <71>, <72>, <73>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pinctrl 0 0 112>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			#address-cells = <0>;
+
+			uart0_pins: uart0-pins {
+				function = "uart0";
+				groups = "uart0";
+			};
+		};
+	};
+};
