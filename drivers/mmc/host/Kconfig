@@ -801,6 +801,16 @@ config MMC_CAVIUM_THUNDERX
 	  or builtin eMMC chip say Y or M here. If built as a module
 	  the module will be called thunderx_mmc.ko.
 
+config MMC_ARTINCHIP_D21X
+	bool "ArtInChip D21x SD card controller"
+	depends on OF && (ARCH_ARTINCHIP || COMPILE_TEST)
+	select RESET_CONTROLLER
+	help
+	  Enable the SD host controller on ArtInChip D21x SoCs.
+	  Commands use interrupts and data is read through the PIO FIFO.
+	  This driver supports read-only SD memory cards on a 3.3 V bus.
+	  SDIO, eMMC and high-speed modes are not supported.
+
 config MMC_DW
 	tristate "Synopsys DesignWare Memory Card Interface"
 	depends on ARC || ARM || ARM64 || MIPS || RISCV || CSKY || COMPILE_TEST
