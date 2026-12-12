@@ -46,6 +46,7 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
+		dma-noncoherent;
 
 		dma: dma-controller@10000000 {
 			compatible = "artinchip,d213-dma";
@@ -63,7 +64,6 @@
 			interrupts-extended = <&plic 37 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cmu D213_USBH1>;
 			resets = <&cmu D213_USBH1>;
-			dma-noncoherent;
 			phys = <&usbphy1>;
 			phy-names = "usb";
 			companion = <&ohci1>;
@@ -76,7 +76,6 @@
 			interrupts-extended = <&plic 38 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cmu D213_USBH1>;
 			resets = <&cmu D213_USBH1>;
-			dma-noncoherent;
 			phys = <&usbphy1>;
 			phy-names = "usb";
 			status = "disabled";
