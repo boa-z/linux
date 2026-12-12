@@ -405,6 +405,17 @@ config I2C_ALTERA
 	  This driver can also be built as a module.  If so, the module
 	  will be called i2c-altera.
 
+config I2C_ARTINCHIP
+	tristate "ArtInChip D213 I2C controller"
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	depends on OF && HAS_IOMEM
+	help
+	  Enable interrupt-driven controller mode on ArtInChip D213 I2C
+	  buses. Standard and Fast mode transfers are supported.
+
+	  To compile this driver as a module, choose M here. The module
+	  will be called i2c-artinchip.
+
 config I2C_ASPEED
 	tristate "Aspeed I2C Controller"
 	depends on ARCH_ASPEED || COMPILE_TEST
