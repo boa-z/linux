@@ -12,6 +12,16 @@ config ARCH_ANLOGIC
 	help
 	  This enables support for Anlogic SoC platform hardware.
 
+config ARCH_ARTINCHIP
+	bool "ArtInChip SoCs"
+	depends on 64BIT && MMU
+	select ERRATA_THEAD
+	help
+	  Enable support for ArtInChip RISC-V platforms, including the
+	  single-core D213 based on the T-Head C906.
+	  This enables the T-Head errata infrastructure and makes the
+	  peripheral drivers for these SoCs available for selection.
+
 config ARCH_ESWIN
 	bool "ESWIN SoCs"
 	help
