@@ -133,6 +133,11 @@ static int d213_rotate(struct d213_ctx *ctx, dma_addr_t input, dma_addr_t output
 	u32 w, h;
 	int ret;
 
+	/* The engine can overwrite unread pixels on overlapping surfaces. */
+	if (input < (u64)output + d213_size(ctx, V4L2_BUF_TYPE_VIDEO_CAPTURE) &&
+	    output < (u64)input + d213_size(ctx, V4L2_BUF_TYPE_VIDEO_OUTPUT))
+		return -EINVAL;
+
 	d213_capture_size(ctx, ctx->half, &w, &h);
 	ret = clk_prepare_enable(ge->clk);
 	if (ret)
@@ -266,7 +271,7 @@ static int d213_queues(void *priv, struct vb2_queue *src, struct vb2_queue *dst)
 		struct vb2_queue *q = queues[i];
 
 		q->type = i ? V4L2_BUF_TYPE_VIDEO_CAPTURE : V4L2_BUF_TYPE_VIDEO_OUTPUT;
-		q->io_modes = VB2_MMAP;
+		q->io_modes = VB2_MMAP | VB2_DMABUF;
 		q->drv_priv = ctx;
 		q->buf_struct_size = sizeof(struct v4l2_m2m_buffer);
 		q->ops = &d213_qops;
@@ -370,6 +375,7 @@ static const struct v4l2_ioctl_ops d213_ioctl_ops = {
 	.vidioc_s_fmt_vid_cap = d213_s_fmt,
 	.vidioc_s_fmt_vid_out = d213_s_fmt,
 	.vidioc_reqbufs = v4l2_m2m_ioctl_reqbufs,
+	.vidioc_expbuf = v4l2_m2m_ioctl_expbuf,
 	.vidioc_querybuf = v4l2_m2m_ioctl_querybuf,
 	.vidioc_qbuf = v4l2_m2m_ioctl_qbuf,
 	.vidioc_dqbuf = v4l2_m2m_ioctl_dqbuf,
