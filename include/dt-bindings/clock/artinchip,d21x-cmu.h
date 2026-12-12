@@ -7,4 +7,7 @@
 #define D21X_UART0	1
 #define D21X_SPI0	2
 
+#define D21X_DMA	3
+#define D21X_SDMC1	4
+
 #endif
