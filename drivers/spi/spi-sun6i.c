@@ -213,6 +213,7 @@ static int sun6i_spi_prepare_dma(struct sun6i_spi *sspi,
 {
 	struct dma_async_tx_descriptor *rxdesc, *txdesc;
 	struct spi_controller *host = sspi->host;
+	int ret;
 
 	rxdesc = NULL;
 	if (tfr->rx_buf) {
@@ -223,7 +224,9 @@ static int sun6i_spi_prepare_dma(struct sun6i_spi *sspi,
 			.src_maxburst = 8,
 		};
 
-		dmaengine_slave_config(host->dma_rx, &rxconf);
+		ret = dmaengine_slave_config(host->dma_rx, &rxconf);
+		if (ret)
+			return ret;
 
 		rxdesc = dmaengine_prep_slave_sg(host->dma_rx,
 						 tfr->rx_sg.sgl,
@@ -260,7 +263,9 @@ static int sun6i_spi_prepare_dma(struct sun6i_spi *sspi,
 	}
 
 	if (tfr->rx_buf) {
-		dmaengine_submit(rxdesc);
+		ret = dma_submit_error(dmaengine_submit(rxdesc));
+		if (ret)
+			return ret;
 		dma_async_issue_pending(host->dma_rx);
 	}
 
