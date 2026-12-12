@@ -29,6 +29,12 @@
 		};
 	};
 
+	osc32k: clock-32768 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <32768>;
+	};
+
 	osc24m: clock-24000000 {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
@@ -75,7 +81,7 @@
 		cmu: clock-controller@18020000 {
 			compatible = "artinchip,d213-cmu";
 			reg = <0 0x18020000 0 0x1000>;
-			clocks = <&osc24m>;
+			clocks = <&osc24m>, <&osc32k>;
 			#clock-cells = <1>;
 			#reset-cells = <1>;
 		};
@@ -117,6 +123,25 @@
 			status = "disabled";
 		};
 
+		rtc: rtc@19030000 {
+			compatible = "artinchip,d213-rtc";
+			reg = <0 0x19030000 0 0x1000>;
+			interrupts-extended = <&plic 50 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_RTC>;
+			status = "disabled";
+		};
+
+		i2c3: i2c@19223000 {
+			compatible = "artinchip,d213-i2c";
+			reg = <0 0x19223000 0 0x400>;
+			interrupts-extended = <&plic 87 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_I2C3>;
+			resets = <&cmu D213_I2C3>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
 		clint@24000000 {
 			compatible = "artinchip,d213-clint", "thead,c900-clint";
 			reg = <0 0x24000000 0 0x10000>;
@@ -136,6 +161,11 @@
 };
 
 &pinctrl {
+	i2c3_pins: i2c3-pins {
+		function = "i2c3";
+		groups = "i2c3";
+	};
+
 	sdmc1_pins: sdmc1-pins {
 		function = "sdmc1";
 		groups = "sdmc1";
