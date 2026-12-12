@@ -1749,6 +1749,15 @@ config RTC_DRV_ARMADA38X
 	  This driver can also be built as a module. If so, the module
 	  will be called armada38x-rtc.
 
+config RTC_DRV_ARTINCHIP
+	tristate "ArtInChip D21x RTC"
+	depends on OF && (ARCH_ARTINCHIP || COMPILE_TEST)
+	help
+	  Enable the battery-backed seconds counter and the alarm
+	  interrupt on ArtInChip D213 processors. This driver leaves
+	  oscillator calibration and backup registers to firmware.
+	  The module will be called rtc-artinchip-d21x.
+
 config RTC_DRV_CADENCE
 	tristate "Cadence RTC driver"
 	depends on OF && HAS_IOMEM
