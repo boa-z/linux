@@ -9,6 +9,16 @@
 	};
 
 	soc {
+		dma: dma-controller@10000000 {
+			compatible = "artinchip,d21x-dma";
+			reg = <0 0x10000000 0 0x1000>;
+			interrupts-extended = <&plic 32>;
+			clocks = <&cmu D21X_DMA>;
+			resets = <&cmu D21X_DMA>;
+			#dma-cells = <1>;
+			status = "disabled";
+		};
+
 		spi0: spi@10400000 {
 			compatible = "artinchip,d21x-spi";
 			reg = <0 0x10400000 0 0x1000>;
@@ -18,6 +28,15 @@
 			resets = <&cmu D21X_SPI0>;
 			#address-cells = <1>;
 			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		sdmc1: mmc@10450000 {
+			compatible = "artinchip,d21x-sdmc";
+			reg = <0 0x10450000 0 0x1000>;
+			interrupts-extended = <&plic 47>;
+			clocks = <&cmu D21X_SDMC1>;
+			resets = <&cmu D21X_SDMC1>;
 			status = "disabled";
 		};
 
@@ -52,6 +71,11 @@
 };
 
 &pinctrl {
+	sdmc1_pins: sdmc1-pins {
+		function = "sdmc1";
+		groups = "sdmc1";
+	};
+
 	spi0_pins: spi0-pins {
 		function = "spi0";
 		groups = "spi0";
