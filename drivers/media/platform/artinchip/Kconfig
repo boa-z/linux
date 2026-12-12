@@ -27,3 +27,20 @@ config VIDEO_ARTINCHIP_D213_GE
 
 	  To build this driver as a module, choose M here. The module
 	  will be called d213-ge.
+
+config VIDEO_ARTINCHIP_D213_DVP
+	tristate "ArtInChip D213 parallel video capture"
+	depends on V4L_PLATFORM_DRIVERS && VIDEO_DEV
+	depends on OF && HAS_DMA
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_FWNODE
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Capture progressive YUV video from the parallel digital video
+	  port on ArtInChip D213 SoCs. The driver accepts an 8-bit YUV422
+	  input and exposes NV16 and NV12 capture buffers through V4L2.
+
+	  To build this driver as a module, choose M here. The module
+	  will be called d213-dvp.
