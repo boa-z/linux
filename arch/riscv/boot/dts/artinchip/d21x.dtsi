@@ -9,6 +9,18 @@
 	};
 
 	soc {
+		spi0: spi@10400000 {
+			compatible = "artinchip,d21x-spi";
+			reg = <0 0x10400000 0 0x1000>;
+			interrupts-extended = <&plic 44>;
+			clocks = <&cmu D21X_SPI0>;
+			clock-names = "mod";
+			resets = <&cmu D21X_SPI0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
 		cmu: clock-controller@18020000 {
 			compatible = "artinchip,d21x-cmu";
 			reg = <0 0x18020000 0 0x1000>;
@@ -36,5 +48,12 @@
 				groups = "uart0";
 			};
 		};
+	};
+};
+
+&pinctrl {
+	spi0_pins: spi0-pins {
+		function = "spi0";
+		groups = "spi0";
 	};
 };
