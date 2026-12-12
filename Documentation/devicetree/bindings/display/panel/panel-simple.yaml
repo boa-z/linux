@@ -43,6 +43,8 @@ properties:
       - ampire,am800480r3tmqwa1h
         # Ampire AM-800600P5TMQW-TB8H 8.0" SVGA TFT LCD panel
       - ampire,am800600p5tmqw-tb8h
+        # ArtInChip D213ECV-DEMO-V4-0 7-inch 1024x600 LVDS module
+      - artinchip,d213ecv-demo-v4-0-panel
         # AU Optronics Corporation 10.1" WSVGA TFT LCD panel
       - auo,b101aw03
         # AU Optronics Corporation 10.1" WXGA TFT LCD panel
