@@ -215,17 +215,21 @@ static int sun6i_spi_prepare_dma(struct sun6i_spi *sspi,
 {
 	struct dma_async_tx_descriptor *rxdesc, *txdesc;
 	struct spi_controller *host = sspi->host;
+	int ret;
 
 	rxdesc = NULL;
 	if (tfr->rx_buf) {
 		struct dma_slave_config rxconf = {
 			.direction = DMA_DEV_TO_MEM,
 			.src_addr = sspi->dma_addr_rx,
-			.src_addr_width = DMA_SLAVE_BUSWIDTH_1_BYTE,
+			.src_addr_width = sspi->cfg->fifo_bursts ?
+				DMA_SLAVE_BUSWIDTH_4_BYTES : DMA_SLAVE_BUSWIDTH_1_BYTE,
 			.src_maxburst = 8,
 		};
 
-		dmaengine_slave_config(host->dma_rx, &rxconf);
+		ret = dmaengine_slave_config(host->dma_rx, &rxconf);
+		if (ret)
+			return ret;
 
 		rxdesc = dmaengine_prep_slave_sg(host->dma_rx,
 						 tfr->rx_sg.sgl,
@@ -262,7 +266,9 @@ static int sun6i_spi_prepare_dma(struct sun6i_spi *sspi,
 	}
 
 	if (tfr->rx_buf) {
-		dmaengine_submit(rxdesc);
+		ret = dma_submit_error(dmaengine_submit(rxdesc));
+		if (ret)
+			return ret;
 		dma_async_issue_pending(host->dma_rx);
 	}
 
@@ -625,6 +631,13 @@ static bool sun6i_spi_can_dma(struct spi_controller *host,
 	 * the fifo length we can just fill the fifo and wait for a single
 	 * irq, so don't bother setting up dma
 	 */
+	/* D21x RX requests drain eight words per FIFO trigger. */
+	if (sspi->cfg->fifo_bursts) {
+		if (xfer->tx_buf || !xfer->rx_buf || !IS_ALIGNED(xfer->len, 32) ||
+		    !IS_ALIGNED((uintptr_t)xfer->rx_buf, 4))
+			return false;
+	}
+
 	return xfer->len > sspi->cfg->fifo_depth;
 }
 
@@ -633,7 +646,16 @@ static int d21x_spi_optimize_message(struct spi_message *msg)
 {
 	struct spi_controller *host = msg->spi->controller;
 	struct sun6i_spi *sspi = spi_controller_get_devdata(host);
+	struct spi_transfer *xfer;
 
+	if (host->can_dma) {
+		list_for_each_entry(xfer, &msg->transfers, transfer_list)
+			if (xfer->len > sspi->cfg->fifo_depth &&
+			    !host->can_dma(host, msg->spi, xfer))
+				goto split;
+		return 0;
+	}
+split:
 	return spi_split_transfers_maxsize(host, msg, sspi->cfg->fifo_depth);
 }
 
@@ -708,7 +730,8 @@ static int sun6i_spi_probe(struct platform_device *pdev)
 
 	if (sspi->cfg->fifo_bursts) {
 		host->optimize_message = d21x_spi_optimize_message;
-		goto resume;
+		if (!device_property_present(&pdev->dev, "dmas"))
+			goto resume;
 	}
 
 	host->dma_tx = dma_request_chan(&pdev->dev, "tx");
