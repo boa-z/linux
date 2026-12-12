@@ -137,6 +137,32 @@
 			#reset-cells = <1>;
 		};
 
+		i2s0: i2s@18600000 {
+			compatible = "artinchip,d213-i2s";
+			reg = <0 0x18600000 0 0x1000>;
+			interrupts-extended = <&plic 52 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_I2S0_APB>, <&cmu D213_I2S0>;
+			clock-names = "apb", "mod";
+			resets = <&cmu D213_I2S0>;
+			dmas = <&dma 12>, <&dma 12>;
+			dma-names = "rx", "tx";
+			#sound-dai-cells = <0>;
+			status = "disabled";
+		};
+
+		i2s1: i2s@18601000 {
+			compatible = "artinchip,d213-i2s";
+			reg = <0 0x18601000 0 0x1000>;
+			interrupts-extended = <&plic 53 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_I2S1_APB>, <&cmu D213_I2S1>;
+			clock-names = "apb", "mod";
+			resets = <&cmu D213_I2S1>;
+			dmas = <&dma 13>, <&dma 13>;
+			dma-names = "rx", "tx";
+			#sound-dai-cells = <0>;
+			status = "disabled";
+		};
+
 		pinctrl: pinctrl@18700000 {
 			compatible = "artinchip,d213-pinctrl";
 			reg = <0 0x18700000 0 0x1000>;
