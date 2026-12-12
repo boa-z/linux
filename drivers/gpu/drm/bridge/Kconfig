@@ -33,6 +33,19 @@ config DRM_AUX_HPD_BRIDGE
 menu "Display Interface Bridges"
 	depends on DRM && DRM_BRIDGE
 
+config DRM_ARTINCHIP_D21X_LVDS
+	tristate "ArtInChip D21x LVDS serializer"
+	depends on OF && (ARCH_ARTINCHIP || COMPILE_TEST)
+	select DRM_KMS_HELPER
+	select DRM_PANEL_BRIDGE
+	help
+	  Support the integrated LVDS serializer on ArtInChip D21x SoCs.
+	  Either physical output can drive a single-link LVDS panel.
+	  The panel or bridge selects the LVDS data mapping.
+
+	  To build this driver as a module, choose M here. The module
+	  will be called artinchip-d21x-lvds.
+
 config DRM_CHIPONE_ICN6211
 	tristate "Chipone ICN6211 MIPI-DSI/RGB Converter bridge"
 	depends on OF
