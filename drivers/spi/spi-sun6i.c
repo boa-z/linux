@@ -93,6 +93,8 @@
 struct sun6i_spi_cfg {
 	unsigned long		fifo_depth;
 	bool			has_clk_ctl;
+	bool			combined_clock;
+	bool			fifo_bursts;
 	u32			mode_bits;
 };
 
@@ -626,6 +628,15 @@ static bool sun6i_spi_can_dma(struct spi_controller *host,
 	return xfer->len > sspi->cfg->fifo_depth;
 }
 
+/* Keep CS asserted across FIFO-sized bursts without relying on refill IRQs. */
+static int d21x_spi_optimize_message(struct spi_message *msg)
+{
+	struct spi_controller *host = msg->spi->controller;
+	struct sun6i_spi *sspi = spi_controller_get_devdata(host);
+
+	return spi_split_transfers_maxsize(host, msg, sspi->cfg->fifo_depth);
+}
+
 static int sun6i_spi_probe(struct platform_device *pdev)
 {
 	struct spi_controller *host;
@@ -672,10 +683,12 @@ static int sun6i_spi_probe(struct platform_device *pdev)
 	host->auto_runtime_pm = true;
 	host->max_transfer_size = sun6i_spi_max_transfer_size;
 
-	sspi->hclk = devm_clk_get(&pdev->dev, "ahb");
-	if (IS_ERR(sspi->hclk)) {
-		dev_err(&pdev->dev, "Unable to acquire AHB clock\n");
-		return PTR_ERR(sspi->hclk);
+	if (!sspi->cfg->combined_clock) {
+		sspi->hclk = devm_clk_get(&pdev->dev, "ahb");
+		if (IS_ERR(sspi->hclk)) {
+			dev_err(&pdev->dev, "Unable to acquire AHB clock\n");
+			return PTR_ERR(sspi->hclk);
+		}
 	}
 
 	sspi->mclk = devm_clk_get(&pdev->dev, "mod");
@@ -691,6 +704,11 @@ static int sun6i_spi_probe(struct platform_device *pdev)
 	if (IS_ERR(sspi->rstc)) {
 		dev_err(&pdev->dev, "Couldn't get reset controller\n");
 		return PTR_ERR(sspi->rstc);
+	}
+
+	if (sspi->cfg->fifo_bursts) {
+		host->optimize_message = d21x_spi_optimize_message;
+		goto resume;
 	}
 
 	host->dma_tx = dma_request_chan(&pdev->dev, "tx");
@@ -718,6 +736,7 @@ static int sun6i_spi_probe(struct platform_device *pdev)
 		host->can_dma = sun6i_spi_can_dma;
 	}
 
+resume:
 	/*
 	 * This wake-up/shutdown pattern is to be able to have the
 	 * device woken up, even if runtime_pm is disabled
@@ -783,7 +802,15 @@ static const struct sun6i_spi_cfg sun50i_r329_spi_cfg = {
 	.mode_bits	= SPI_RX_DUAL | SPI_TX_DUAL | SPI_RX_QUAD | SPI_TX_QUAD,
 };
 
+static const struct sun6i_spi_cfg d21x_spi_cfg = {
+	.fifo_depth	= SUN8I_FIFO_DEPTH,
+	.has_clk_ctl	= true,
+	.combined_clock	= true,
+	.fifo_bursts	= true,
+};
+
 static const struct of_device_id sun6i_spi_match[] = {
+	{ .compatible = "artinchip,d21x-spi", .data = &d21x_spi_cfg },
 	{ .compatible = "allwinner,sun6i-a31-spi", .data = &sun6i_a31_spi_cfg },
 	{ .compatible = "allwinner,sun8i-h3-spi",  .data = &sun8i_h3_spi_cfg },
 	{ .compatible = "allwinner,sun50i-r329-spi", .data = &sun50i_r329_spi_cfg },
