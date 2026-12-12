@@ -17,3 +17,16 @@ config VIDEO_ARTINCHIP_D213_GE
 	select VIDEOBUF2_DMA_CONTIG
 	help
 	  Memory-to-memory ARGB rotation on the ArtInChip D213 graphics engine.
+
+config VIDEO_ARTINCHIP_D213_DVP
+	tristate "ArtInChip D213 parallel video capture"
+	depends on V4L_PLATFORM_DRIVERS && VIDEO_DEV
+	depends on OF && HAS_DMA
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_FWNODE
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Capture progressive YUV video from the parallel digital video
+	  port on ArtInChip D213 SoCs. The module is called d213-dvp.
