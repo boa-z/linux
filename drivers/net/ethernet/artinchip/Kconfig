@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config NET_VENDOR_ARTINCHIP
+	bool "ArtInChip devices"
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	default y
+	help
+	  Show drivers for Ethernet devices from ArtInChip.
+
+if NET_VENDOR_ARTINCHIP
+
+config ARTINCHIP_D21X_GMAC
+	tristate "ArtInChip D21x Ethernet MAC"
+	depends on OF && HAS_DMA
+	select MFD_SYSCON
+	select PHYLIB
+	help
+	  Support the integrated Ethernet MAC on ArtInChip D213 SoCs
+	  using an external 10/100 Mbps RMII PHY.
+
+endif
