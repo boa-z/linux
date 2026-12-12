@@ -57,6 +57,41 @@
 			status = "disabled";
 		};
 
+		ehci1: usb@10220000 {
+			compatible = "artinchip,d213-ehci", "generic-ehci";
+			reg = <0 0x10220000 0 0x100>;
+			interrupts-extended = <&plic 37 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_USBH1>;
+			resets = <&cmu D213_USBH1>;
+			dma-noncoherent;
+			phys = <&usbphy1>;
+			phy-names = "usb";
+			companion = <&ohci1>;
+			status = "disabled";
+		};
+
+		ohci1: usb@10220400 {
+			compatible = "artinchip,d213-ohci", "generic-ohci";
+			reg = <0 0x10220400 0 0x100>;
+			interrupts-extended = <&plic 38 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_USBH1>;
+			resets = <&cmu D213_USBH1>;
+			dma-noncoherent;
+			phys = <&usbphy1>;
+			phy-names = "usb";
+			status = "disabled";
+		};
+
+		usbphy1: phy@10220800 {
+			compatible = "artinchip,d213-usb1-phy";
+			reg = <0 0x10220800 0 0x1c>;
+			clocks = <&cmu D213_USBPHY1>;
+			resets = <&cmu D213_USBPHY1>;
+			artinchip,syscfg = <&syscfg>;
+			#phy-cells = <0>;
+			status = "disabled";
+		};
+
 		spi0: spi@10400000 {
 			compatible = "artinchip,d213-spi";
 			reg = <0 0x10400000 0 0x1000>;
@@ -76,6 +111,13 @@
 			clocks = <&cmu D213_SDMC1>;
 			resets = <&cmu D213_SDMC1>;
 			status = "disabled";
+		};
+
+		syscfg: syscon@18000000 {
+			compatible = "artinchip,d213-syscfg", "syscon";
+			reg = <0 0x18000000 0 0x1000>;
+			clocks = <&cmu D213_SYSCFG>;
+			resets = <&cmu D213_SYSCFG>;
 		};
 
 		cmu: clock-controller@18020000 {
