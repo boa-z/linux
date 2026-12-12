@@ -335,6 +335,35 @@ static bool sun4i_i2s_oversample_is_valid(unsigned int oversample)
 	return false;
 }
 
+/*
+ * D213 derives both outputs directly from a shared fractional PLL via
+ * the module clock. Test both divisors before changing the PLL: e.g. a
+ * 24.576 MHz clock divided by 16.384 MHz must not be truncated to 1.
+ */
+static unsigned int d213_i2s_module_rate(struct sun4i_i2s *i2s, unsigned int rate,
+					 unsigned int slots, unsigned int width)
+{
+	static const unsigned int rates[] = {
+		22579200, 24576000, 32768000, 45158400, 49152000,
+	};
+	unsigned int bclk = rate * slots * width;
+	unsigned int i;
+
+	if (!bclk || !i2s->mclk_freq || i2s->mclk_freq % rate)
+		return 0;
+
+	for (i = 0; i < ARRAY_SIZE(rates); i++) {
+		if (rates[i] % bclk || rates[i] % i2s->mclk_freq)
+			continue;
+		if (sun4i_i2s_get_bclk_div(i2s, rates[i], rate, slots, width) < 0 ||
+		    sun4i_i2s_get_mclk_div(i2s, rates[i], i2s->mclk_freq) < 0)
+			continue;
+		return rates[i];
+	}
+
+	return 0;
+}
+
 static int sun4i_i2s_set_clk_rate(struct snd_soc_dai *dai,
 				  unsigned int rate,
 				  unsigned int slots,
@@ -342,6 +371,7 @@ static int sun4i_i2s_set_clk_rate(struct snd_soc_dai *dai,
 {
 	struct sun4i_i2s *i2s = snd_soc_dai_get_drvdata(dai);
 	unsigned int oversample_rate, clk_rate, bclk_parent_rate;
+	bool d213 = of_device_is_compatible(dai->dev->of_node, "artinchip,d213-i2s");
 	int bclk_div, mclk_div;
 	int ret;
 
@@ -372,10 +402,6 @@ static int sun4i_i2s_set_clk_rate(struct snd_soc_dai *dai,
 		return -EINVAL;
 	}
 
-	ret = clk_set_rate(i2s->mod_clk, clk_rate);
-	if (ret)
-		return ret;
-
 	oversample_rate = i2s->mclk_freq / rate;
 	if (!sun4i_i2s_oversample_is_valid(oversample_rate)) {
 		dev_err(dai->dev, "Unsupported oversample rate: %d\n",
@@ -383,7 +409,20 @@ static int sun4i_i2s_set_clk_rate(struct snd_soc_dai *dai,
 		return -EINVAL;
 	}
 
+	if (d213) {
+		clk_rate = d213_i2s_module_rate(i2s, rate, slots, slot_width);
+		if (!clk_rate)
+			return -EINVAL;
+	}
+
+	ret = clk_set_rate(i2s->mod_clk, clk_rate);
+	if (ret)
+		return ret;
+
 	bclk_parent_rate = i2s->variant->get_bclk_parent_rate(i2s);
+	if (d213 && bclk_parent_rate != clk_rate)
+		return -EIO;
+
 	bclk_div = sun4i_i2s_get_bclk_div(i2s, bclk_parent_rate,
 					  rate, slots, slot_width);
 	if (bclk_div < 0) {
