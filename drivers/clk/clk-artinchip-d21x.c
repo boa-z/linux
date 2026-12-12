@@ -15,7 +15,6 @@
 #define FRA1_CFG	0x064
 #define FRA1_SDM	0x084
 #define CODEC_CLK	0x830
-#define AUDIO_DIV	23
 #define PLL_FRA2	0x028
 #define FRA2_CFG	0x068
 #define FRA2_SDM	0x088
@@ -399,14 +398,37 @@ static bool d21x_audio_busy(struct d21x_audio *clk)
 	       (readl(clk->cmu->base + CODEC_CLK) & mask) == mask;
 }
 
+/*
+ * Use one FRA1 setting per sample rate family. With P = M = 2 the
+ * nominal VCO frequencies are 1264.4352 and 1376.256 MHz. The 17-bit
+ * fraction rounds the PLL output up by less than 8 Hz in both cases,
+ * so even the smallest divider gives the requested integer Hz.
+ */
+static unsigned int d21x_audio_div(unsigned long rate)
+{
+	switch (rate) {
+	case 22579200:
+	case 24576000:
+		return 28;
+	case 32768000:
+		return 21;
+	case 45158400:
+	case 49152000:
+		return 14;
+	default:
+		return 0;
+	}
+}
+
 static int d21x_audio_determine(struct clk_hw *hw, struct clk_rate_request *req)
 {
 	struct d21x_audio *clk = container_of(hw, struct d21x_audio, hw);
 	unsigned long parent = req->best_parent_rate;
+	unsigned int div = d21x_audio_div(req->rate);
 
-	if (parent != 24000000 || (req->rate != 24576000 && req->rate != 22579200))
+	if (parent != 24000000 || !div)
 		return -EINVAL;
-	if (d21x_audio_parent(clk, parent) / AUDIO_DIV != req->rate &&
+	if (d21x_audio_parent(clk, parent) / div != req->rate &&
 	    d21x_audio_busy(clk))
 		return -EBUSY;
 	return 0;
@@ -419,19 +441,17 @@ static int d21x_audio_set(struct clk_hw *hw, unsigned long rate, unsigned long p
 	u32 old = readl(base + PLL_FRA1);
 	u32 cfg = readl(base + FRA1_CFG);
 	u32 sdm = readl(base + FRA1_SDM);
-	unsigned long flags, target = rate * AUDIO_DIV;
+	unsigned int div = d21x_audio_div(rate);
+	unsigned long flags, target = rate * div;
 	u32 gen, val, frac;
 	int ret;
 
-	if (parent != 24000000 || (rate != 24576000 && rate != 22579200))
+	if (parent != 24000000 || !div)
 		return -EINVAL;
-	if (d21x_audio_parent(clk, parent) / AUDIO_DIV != rate) {
+	if (d21x_audio_parent(clk, parent) / div != rate) {
 		if (d21x_audio_busy(clk))
 			return -EBUSY;
 
-		/* P = M = 2 keeps the VCO between 1038 and 1131 MHz. Round
-		 * the fractional field up so the module rate truncates exactly.
-		 */
 		frac = DIV_ROUND_UP_ULL((target * 4 % parent) * (u64)PLL_FRAC, parent);
 		gen = old & ~(PLL_OUT | PLL_N | PLL_M | PLL_P | PLL_LOCK);
 		gen |= BIT(31) | PLL_SYS | PLL_EN | PLL_M_ENABLE | PLL_P |
@@ -451,7 +471,7 @@ static int d21x_audio_set(struct clk_hw *hw, unsigned long rate, unsigned long p
 	}
 	spin_lock_irqsave(&clk->cmu->lock, flags);
 	val = readl(clk->reg);
-	writel((val & ~GENMASK(4, 0)) | (AUDIO_DIV - 1), clk->reg);
+	writel((val & ~GENMASK(4, 0)) | (div - 1), clk->reg);
 	spin_unlock_irqrestore(&clk->cmu->lock, flags);
 	return 0;
 }
