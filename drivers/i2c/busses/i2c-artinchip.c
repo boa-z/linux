@@ -3,6 +3,7 @@
 
 #include <linux/clk.h>
 #include <linux/completion.h>
+#include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
 #include <linux/iopoll.h>
@@ -42,10 +43,12 @@
 #define AIC_ENABLED		0x4c
 #define AIC_STATUS		0x50
 #define  AIC_ACTIVE		BIT(0)
+#define  AIC_MASTER_ACTIVE	BIT(5)
 #define AIC_ABORT_SOURCE	0x54
 #define  AIC_ADDR_NACK		BIT(0)
 #define  AIC_DATA_NACK		BIT(3)
 #define  AIC_ARB_LOST		BIT(12)
+#define  AIC_SDA_STUCK		BIT(17)
 #define AIC_RX_THRESHOLD	0x90
 #define AIC_TX_THRESHOLD	0x94
 #define AIC_TX_LEVEL		0x98
@@ -59,6 +62,7 @@ struct aic_i2c {
 	struct i2c_adapter adap;
 	void __iomem *base;
 	struct clk *clk;
+	struct reset_control *rst;
 	struct i2c_timings timings;
 	struct completion done;
 	int irq;
@@ -110,6 +114,8 @@ static int aic_i2c_abort_error(struct aic_i2c *i2c)
 
 	if (cause & AIC_ARB_LOST)
 		return -EAGAIN;
+	if (cause & AIC_SDA_STUCK)
+		return -ETIMEDOUT;
 	if (cause & AIC_ADDR_NACK)
 		return -ENXIO;
 	if (cause & AIC_DATA_NACK)
@@ -120,8 +126,13 @@ static int aic_i2c_abort_error(struct aic_i2c *i2c)
 static int aic_i2c_service(struct aic_i2c *i2c, bool stop)
 {
 	u32 ready = readl(i2c->base + AIC_RX_LEVEL);
-	int space = AIC_DEPTH - readl(i2c->base + AIC_TX_LEVEL);
+	u32 level = readl(i2c->base + AIC_TX_LEVEL);
 	u32 mask = AIC_IRQS;
+	unsigned int space;
+
+	if (ready > AIC_DEPTH || level > AIC_DEPTH)
+		return -EIO;
+	space = AIC_DEPTH - level;
 
 	while (i2c->index < i2c->num) {
 		struct i2c_msg *msg = &i2c->msgs[i2c->index];
@@ -162,6 +173,8 @@ static int aic_i2c_service(struct aic_i2c *i2c, bool stop)
 		i2c->received = 0;
 	}
 
+	if (ready)
+		return -EIO;
 	if (stop)
 		return i2c->index == i2c->num ? 0 : -EIO;
 	writel(mask, i2c->base + AIC_MASK);
@@ -201,6 +214,39 @@ static int aic_i2c_enable(struct aic_i2c *i2c, bool on)
 				  !!(val & AIC_EN) == on, 10, 10000);
 }
 
+/* An incomplete transfer may be holding SCL while waiting for another
+ * command. Abort before disabling, but only if this controller owns the bus.
+ */
+static int aic_i2c_disable(struct aic_i2c *i2c, bool abort)
+{
+	u32 val;
+	int ret;
+
+	writel(0, i2c->base + AIC_MASK);
+	if (abort && (readl(i2c->base + AIC_STATUS) & AIC_MASTER_ACTIVE)) {
+		writel(AIC_EN | AIC_ABORT, i2c->base + AIC_ENABLE);
+		ret = readl_poll_timeout(i2c->base + AIC_ENABLE, val,
+					 !(val & AIC_ABORT), 10, 10000);
+		if (ret)
+			goto reset;
+	}
+	ret = aic_i2c_enable(i2c, false);
+	if (!ret)
+		return 0;
+
+reset:
+	/* The next transfer programs timings and thresholds from scratch. */
+	ret = reset_control_assert(i2c->rst);
+	if (ret)
+		return ret;
+	udelay(1);
+	ret = reset_control_deassert(i2c->rst);
+	if (ret)
+		return ret;
+	writel(0, i2c->base + AIC_MASK);
+	return aic_i2c_enable(i2c, false);
+}
+
 static int aic_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 {
 	struct aic_i2c *i2c = i2c_get_adapdata(adap);
@@ -209,12 +255,12 @@ static int aic_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 
 	/* The target register is writable only while disabled. */
 	for (i = 0; i < num; i++) {
-		if (msgs[i].addr != msgs[0].addr ||
+		if (msgs[i].addr > 0x7f || msgs[i].addr != msgs[0].addr ||
 		    (msgs[i].flags & ~(I2C_M_RD | I2C_M_DMA_SAFE)))
 			return -EOPNOTSUPP;
 	}
 
-	ret = aic_i2c_enable(i2c, false);
+	ret = aic_i2c_disable(i2c, false);
 	if (ret)
 		return ret;
 	ret = aic_i2c_configure(i2c);
@@ -243,9 +289,6 @@ static int aic_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 		/* Stop the handler before releasing the caller's buffers. */
 		disable_irq(i2c->irq);
 		writel(0, i2c->base + AIC_MASK);
-		writel(AIC_EN | AIC_ABORT, i2c->base + AIC_ENABLE);
-		readl_poll_timeout(i2c->base + AIC_ENABLE, val,
-				   !(val & AIC_ABORT), 10, 10000);
 		enable_irq(i2c->irq);
 		ret = -ETIMEDOUT;
 	} else {
@@ -253,8 +296,8 @@ static int aic_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 	}
 
 disable:
-	disabled = aic_i2c_enable(i2c, false);
-	return ret ?: disabled ?: num;
+	disabled = aic_i2c_disable(i2c, ret != 0);
+	return disabled ?: ret ?: num;
 }
 
 static u32 aic_i2c_func(struct i2c_adapter *adap)
@@ -274,7 +317,6 @@ static const struct i2c_adapter_quirks aic_i2c_quirks = {
 static int aic_i2c_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct reset_control *rst;
 	struct aic_i2c *i2c;
 	int ret;
 
@@ -290,12 +332,11 @@ static int aic_i2c_probe(struct platform_device *pdev)
 	i2c->clk = devm_clk_get_enabled(dev, NULL);
 	if (IS_ERR(i2c->clk))
 		return dev_err_probe(dev, PTR_ERR(i2c->clk), "cannot enable clock\n");
-	rst = devm_reset_control_get_exclusive_deasserted(dev, NULL);
-	if (IS_ERR(rst))
-		return dev_err_probe(dev, PTR_ERR(rst), "cannot release reset\n");
+	i2c->rst = devm_reset_control_get_exclusive_deasserted(dev, NULL);
+	if (IS_ERR(i2c->rst))
+		return dev_err_probe(dev, PTR_ERR(i2c->rst), "cannot release reset\n");
 
-	writel(0, i2c->base + AIC_MASK);
-	ret = aic_i2c_enable(i2c, false);
+	ret = aic_i2c_disable(i2c, true);
 	if (ret)
 		return dev_err_probe(dev, ret, "controller busy\n");
 	i2c_parse_fw_timings(dev, &i2c->timings, true);
