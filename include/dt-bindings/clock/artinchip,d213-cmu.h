@@ -21,4 +21,7 @@
 #define D213_VE		13
 #define D213_SYSCFG	14
 #define D213_GMAC0	15
+#define D213_CLK_OUT2	16
+#define D213_CAN0	17
+#define D213_CAN1	18
 #endif
