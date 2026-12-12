@@ -77,6 +77,7 @@ struct d213_ctx {
 	u32 width;
 	u32 height;
 	u32 input_size;
+	u32 capture_fmt;
 	u32 sequence;
 };
 
@@ -91,6 +92,8 @@ static int d213_parse(struct d213_ctx *ctx, struct d213_header *hdr, u8 *data, s
 {
 	struct v4l2_jpeg_header *jpg = &hdr->jpeg;
 	struct v4l2_jpeg_frame_header *frame = &jpg->frame;
+	bool grey = ctx->capture_fmt == V4L2_PIX_FMT_GREY;
+	unsigned int components = grey ? 1 : 3;
 	unsigned int i;
 
 	jpg->scan = &hdr->scan;
@@ -99,12 +102,12 @@ static int d213_parse(struct d213_ctx *ctx, struct d213_header *hdr, u8 *data, s
 	if (v4l2_jpeg_parse_header(data, len, jpg))
 		return -EINVAL;
 
-	/* One interleaved baseline scan with Y, Cb, Cr in frame order. */
+	/* One baseline scan with Y alone or Y, Cb, Cr in frame order. */
 	if (!jpg->sof.start || jpg->sof.start[-1] != 0xc0 || frame->precision != 8 ||
 	    (jpg->app14_tf != V4L2_JPEG_APP14_TF_UNKNOWN &&
 	     jpg->app14_tf != V4L2_JPEG_APP14_TF_YCBCR) ||
 	    frame->width != ctx->width || frame->height != ctx->height ||
-	    frame->num_components != 3 || hdr->scan.num_components != 3 ||
+	    frame->num_components != components || hdr->scan.num_components != components ||
 	    jpg->ecs_offset + 3 > len || memcmp(data + jpg->ecs_offset - 3, "\0\x3f\0", 3) ||
 	    data[len - 2] != 0xff || data[len - 1] != 0xd9)
 		return -EINVAL;
@@ -120,14 +123,15 @@ static int d213_parse(struct d213_ctx *ctx, struct d213_header *hdr, u8 *data, s
 			return -EINVAL;
 	}
 
-	for (i = 0; i < 3; i++) {
+	for (i = 0; i < components; i++) {
 		struct v4l2_jpeg_frame_component_spec *comp = &frame->component[i];
 		struct v4l2_jpeg_scan_component_spec *scan = &hdr->scan.component[i];
 		unsigned int q = comp->quantization_table_selector;
+		unsigned int factor = grey || i ? 1 : 2;
 
 		if (comp->component_identifier != i + 1 || scan->component_selector != i + 1 ||
-		    comp->horizontal_sampling_factor != (i ? 1 : 2) ||
-		    comp->vertical_sampling_factor != (i ? 1 : 2) ||
+		    comp->horizontal_sampling_factor != factor ||
+		    comp->vertical_sampling_factor != factor ||
 		    scan->dc_entropy_coding_table_selector != !!i ||
 		    scan->ac_entropy_coding_table_selector != !!i ||
 		    q >= ARRAY_SIZE(hdr->qt) || hdr->qt[q].length != 64 ||
@@ -135,7 +139,7 @@ static int d213_parse(struct d213_ctx *ctx, struct d213_header *hdr, u8 *data, s
 			return -EINVAL;
 	}
 
-	for (i = 0; i < 4; i++) {
+	for (i = 0; i < 4; i += grey ? 2 : 1) {
 		struct v4l2_jpeg_reference *ht = &hdr->ht[i];
 		unsigned int j, code = 0;
 
@@ -159,10 +163,11 @@ static int d213_parse(struct d213_ctx *ctx, struct d213_header *hdr, u8 *data, s
 static void d213_load_tables(void __iomem *base, struct d213_header *hdr)
 {
 	static const u16 symbols[] = { 0, 12, 24, 186 };
+	unsigned int step = hdr->jpeg.frame.num_components == 1 ? 2 : 1;
 	unsigned int comp, bank, t, i;
 
 	writel(3, base + JPG_QT_INFO);
-	for (comp = 0; comp < 3; comp++) {
+	for (comp = 0; comp < hdr->jpeg.frame.num_components; comp++) {
 		u8 q = hdr->jpeg.frame.component[comp].quantization_table_selector;
 
 		writel(comp * 64, base + JPG_QT_ADDR);
@@ -174,7 +179,7 @@ static void d213_load_tables(void __iomem *base, struct d213_header *hdr)
 	/* DC0, DC1, AC0, AC1. Each bank auto-increments after a write. */
 	for (bank = 0; bank < 4; bank++) {
 		writel((bank << 10) | 3, base + JPG_HUFF_INFO);
-		for (t = 0; t < 4; t++) {
+		for (t = 0; t < 4; t += step) {
 			struct v4l2_jpeg_reference *ht = &hdr->ht[t];
 			unsigned int code = 0, offset = 0;
 
@@ -220,6 +225,7 @@ static int d213_decode(struct d213_ctx *ctx, struct d213_header *hdr,
 {
 	struct d213_ve *ve = ctx->ve;
 	void __iomem *base = ve->base;
+	bool grey = ctx->capture_fmt == V4L2_PIX_FMT_GREY;
 	u32 dimensions = ctx->width << 16 | ctx->height;
 	u32 start = round_down(input + hdr->jpeg.ecs_offset, 8);
 	u32 offset = (hdr->jpeg.ecs_offset & 7) * 8;
@@ -243,18 +249,18 @@ static int d213_decode(struct d213_ctx *ctx, struct d213_header *hdr,
 	writel(1, base + VE_JPEG_EN);
 	writel(1, base + VE_PIC_EN);
 	/* Explicit Huffman tables, chroma selectors 1 and luma selector 0. */
-	writel(BIT(6) | (3 << 8) | (3 << 12), base + JPG_CTRL);
+	writel(grey ? BIT(6) : BIT(6) | (3 << 8) | (3 << 12), base + JPG_CTRL);
 	writel(dimensions, base + JPG_SIZE);
-	/* Six blocks per MCU, Y 2x2 and two 1x1 chroma components. */
-	writel(0x63a55, base + JPG_MCU);
-	writel(2, base + JPG_HANDLE);
-	writel(1, base + JPG_UV);
+	/* One 1x1 Y block or four Y blocks plus Cb and Cr per MCU. */
+	writel(grey ? 0x11500 : 0x63a55, base + JPG_MCU);
+	writel(grey ? 4 : 2, base + JPG_HANDLE);
+	writel(!grey, base + JPG_UV);
 	writel(hdr->jpeg.restart_interval, base + JPG_RESTART);
 	writel(0, base + JPG_IRQ_MASK);
-	writel(BIT(16) | ctx->width, base + VE_PIC_FORMAT);
+	writel((grey ? 4 << 17 : BIT(16)) | ctx->width, base + VE_PIC_FORMAT);
 	writel(dimensions, base + VE_PIC_SIZE);
 	writel(output, base + VE_PIC_Y);
-	writel(output + ctx->width * ctx->height, base + VE_PIC_UV);
+	writel(grey ? 0 : output + ctx->width * ctx->height, base + VE_PIC_UV);
 	d213_load_tables(base, hdr);
 
 	writel(start, base + JPG_BASE);
@@ -287,6 +293,13 @@ reset:
 disable_clk:
 	clk_disable_unprepare(ve->clk);
 	return ret;
+}
+
+static unsigned int d213_capture_size(struct d213_ctx *ctx, u32 fmt)
+{
+	unsigned int pixels = ctx->width * ctx->height;
+
+	return fmt == V4L2_PIX_FMT_GREY ? pixels : pixels * 3 / 2;
 }
 
 static void d213_work(struct work_struct *work)
@@ -327,7 +340,7 @@ out:
 	v4l2_m2m_buf_copy_metadata(src, dst);
 	src->sequence = ctx->sequence;
 	dst->sequence = ctx->sequence++;
-	vb2_set_plane_payload(&dst->vb2_buf, 0, ret ? 0 : ctx->width * ctx->height * 3 / 2);
+	vb2_set_plane_payload(&dst->vb2_buf, 0, ret ? 0 : d213_capture_size(ctx, ctx->capture_fmt));
 	v4l2_m2m_buf_done_and_job_finish(ve->m2m, m2m,
 					ret ? VB2_BUF_STATE_ERROR : VB2_BUF_STATE_DONE);
 }
@@ -345,7 +358,8 @@ static const struct v4l2_m2m_ops d213_m2m_ops = {
 
 static unsigned int d213_size(struct d213_ctx *ctx, unsigned int type)
 {
-	return V4L2_TYPE_IS_OUTPUT(type) ? ctx->input_size : ctx->width * ctx->height * 3 / 2;
+	return V4L2_TYPE_IS_OUTPUT(type) ? ctx->input_size :
+		d213_capture_size(ctx, ctx->capture_fmt);
 }
 
 static int d213_setup(struct vb2_queue *q, unsigned int *count, unsigned int *planes,
@@ -435,9 +449,15 @@ static int d213_querycap(struct file *file, void *priv, struct v4l2_capability *
 
 static int d213_enum_fmt(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 {
-	if (f->index)
-		return -EINVAL;
-	f->pixelformat = V4L2_TYPE_IS_OUTPUT(f->type) ? V4L2_PIX_FMT_JPEG : V4L2_PIX_FMT_NV12;
+	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
+		if (f->index)
+			return -EINVAL;
+		f->pixelformat = V4L2_PIX_FMT_JPEG;
+	} else {
+		if (f->index > 1)
+			return -EINVAL;
+		f->pixelformat = f->index ? V4L2_PIX_FMT_GREY : V4L2_PIX_FMT_NV12;
+	}
 	return 0;
 }
 
@@ -446,15 +466,16 @@ static int d213_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	struct d213_ctx *ctx = container_of(file_to_v4l2_fh(file), struct d213_ctx, fh);
 	struct v4l2_pix_format *pix = &f->fmt.pix;
 	bool src = V4L2_TYPE_IS_OUTPUT(f->type);
+	u32 fmt = pix->pixelformat == V4L2_PIX_FMT_GREY ? V4L2_PIX_FMT_GREY : V4L2_PIX_FMT_NV12;
 
 	*pix = (struct v4l2_pix_format) {
 		.width = src ? ALIGN(clamp(pix->width, 16U, 1920U), 16) : ctx->width,
 		.height = src ? ALIGN(clamp(pix->height, 16U, 1088U), 16) : ctx->height,
-		.pixelformat = src ? V4L2_PIX_FMT_JPEG : V4L2_PIX_FMT_NV12,
+		.pixelformat = src ? V4L2_PIX_FMT_JPEG : fmt,
 		.field = V4L2_FIELD_NONE,
 		.bytesperline = src ? 0 : ctx->width,
 		.sizeimage = src ? clamp(pix->sizeimage, SZ_4K, JPG_LIMIT) :
-			     d213_size(ctx, f->type),
+			     d213_capture_size(ctx, fmt),
 		.colorspace = V4L2_COLORSPACE_JPEG,
 	};
 	return 0;
@@ -467,6 +488,7 @@ static int d213_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	f->fmt.pix.width = ctx->width;
 	f->fmt.pix.height = ctx->height;
 	f->fmt.pix.sizeimage = ctx->input_size;
+	f->fmt.pix.pixelformat = ctx->capture_fmt;
 	return d213_try_fmt(file, priv, f);
 }
 
@@ -484,6 +506,8 @@ static int d213_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 		ctx->width = f->fmt.pix.width;
 		ctx->height = f->fmt.pix.height;
 		ctx->input_size = f->fmt.pix.sizeimage;
+	} else {
+		ctx->capture_fmt = f->fmt.pix.pixelformat;
 	}
 	return 0;
 }
@@ -518,6 +542,7 @@ static int d213_open(struct file *file)
 	ctx->width = 640;
 	ctx->height = 480;
 	ctx->input_size = JPG_LIMIT;
+	ctx->capture_fmt = V4L2_PIX_FMT_NV12;
 	INIT_WORK(&ctx->work, d213_work);
 	v4l2_fh_init(&ctx->fh, &ve->video);
 	ctx->fh.m2m_ctx = v4l2_m2m_ctx_init(ve->m2m, ctx, d213_queues);
