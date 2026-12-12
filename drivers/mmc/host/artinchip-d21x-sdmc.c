@@ -5,6 +5,7 @@
 #include <linux/iopoll.h>
 #include <linux/mmc/host.h>
 #include <linux/mmc/mmc.h>
+#include <linux/mmc/slot-gpio.h>
 #include <linux/platform_device.h>
 #include <linux/reset.h>
 #include <linux/scatterlist.h>
@@ -17,12 +18,21 @@
 #define HOLD		BIT(29)
 #define UPDATE_CLK	BIT(21)
 #define INIT_CLOCKS	BIT(15)
+#define STOP_ABORT	BIT(14)
 #define WAIT_DATA	BIT(13)
+#define DATA_EXPECTED	BIT(9)
+#define CHECK_CRC	BIT(8)
+#define LONG_RESP	BIT(7)
+#define RESP_EXPECTED	BIT(6)
 #define RESP		0x10
 #define TIMEOUT_REG	0x20
 #define STATUS		0x2c
+#define DATA_BUSY	BIT(9)
 #define FIFO_EMPTY	BIT(2)
 #define CONTROL		0x30
+#define HOST_RESET	BIT(0)
+#define FIFO_RESET	BIT(1)
+#define DMA_RESET	BIT(2)
 #define IRQ_ENABLE	BIT(4)
 #define CLK_CTRL	0x34
 #define BUS_CTRL	0x38
@@ -31,8 +41,13 @@
 #define RAW		0x44
 #define CMD_DONE	BIT(2)
 #define DATA_DONE	BIT(3)
-#define CMD_ERRORS	(BIT(1) | BIT(6) | BIT(8) | BIT(12))
-#define DATA_ERRORS	(BIT(7) | GENMASK(11, 9) | BIT(13) | BIT(15))
+#define RESP_CRC_ERR	BIT(6)
+#define RESP_TIMEOUT	BIT(8)
+#define DATA_TIMEOUT	GENMASK(10, 9)
+#define FIFO_ERROR	BIT(11)
+#define HOST_LOCK	BIT(12)
+#define CMD_ERRORS	(BIT(1) | RESP_CRC_ERR | RESP_TIMEOUT | HOST_LOCK)
+#define DATA_ERRORS	(BIT(7) | DATA_TIMEOUT | FIFO_ERROR | HOST_LOCK | BIT(13) | BIT(15))
 #define DELAY_CTRL	0x104
 #define FIFO		0x200
 
@@ -92,34 +107,106 @@ static void d21x_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		mmc->actual_clock = rate / (4 * div);
 }
 
+static int d21x_reset(struct d21x_sd *sd, u32 mask)
+{
+	u32 val;
+	int ret;
+
+	writel(0, sd->base + IRQ_MASK);
+	writel(mask, sd->base + CONTROL);
+	ret = readl_poll_timeout(sd->base + CONTROL, val, !(val & mask), 10, 100000);
+	if (ret)
+		return ret;
+
+	/* A host reset can itself set pending interrupt bits. */
+	writel(~0U, sd->base + RAW);
+	writel(~0U, sd->base + TIMEOUT_REG);
+	writel(IRQ_ENABLE, sd->base + CONTROL);
+	return 0;
+}
+
 static int d21x_read(struct d21x_sd *sd, struct mmc_data *data)
 {
 	unsigned int len = data->blksz * data->blocks;
+	unsigned int words = DIV_ROUND_UP(len, sizeof(u32));
+	unsigned long deadline = jiffies + msecs_to_jiffies(1000);
+	unsigned int i = 0;
 	u32 status;
-	int ret, i;
 
-	for (i = 0; i < DIV_ROUND_UP(len, 4); i++) {
-		ret = readl_poll_timeout(sd->base + STATUS, status,
-					 !(status & FIFO_EMPTY), 1, 100000);
-		if (ret)
-			return ret;
-		sd->buf[i] = readl(sd->base + FIFO);
-	}
-	ret = readl_poll_timeout(sd->base + RAW, status,
-				 status & (DATA_DONE | DATA_ERRORS), 1, 100000);
-	if (ret || (status & BIT(9)))
-		return -ETIMEDOUT;
-	if (status & DATA_ERRORS)
-		return -EILSEQ;
-	if (data->blocks > 1) {
-		ret = readl_poll_timeout(sd->base + RAW, status,
-					 status & (BIT(14) | CMD_ERRORS), 1, 100000);
-		if (ret || (status & CMD_ERRORS))
+	/* DATA_DONE can precede the last FIFO read. Check errors even when
+	 * the FIFO stays empty, e.g. when the card is pulled mid-transfer.
+	 */
+	for (;;) {
+		status = readl(sd->base + RAW);
+		if (status & DATA_TIMEOUT)
+			return -ETIMEDOUT;
+		if (status & (FIFO_ERROR | HOST_LOCK))
 			return -EIO;
+		if (status & DATA_ERRORS)
+			return -EILSEQ;
+		if (i == words && (status & DATA_DONE))
+			break;
+		if (time_after_eq(jiffies, deadline))
+			return -ETIMEDOUT;
+		if (i < words && !(readl(sd->base + STATUS) & FIFO_EMPTY))
+			sd->buf[i++] = readl(sd->base + FIFO);
+		else
+			cpu_relax();
 	}
 	if (sg_copy_from_buffer(data->sg, data->sg_len, sd->buf, len) != len)
 		return -EIO;
 	data->bytes_xfered = len;
+	return 0;
+}
+
+static int d21x_command(struct d21x_sd *sd, struct mmc_command *cmd)
+{
+	u32 value = START | HOLD | cmd->opcode;
+	u32 status;
+	int i;
+
+	if (cmd->opcode == MMC_STOP_TRANSMISSION || cmd->opcode == MMC_GO_IDLE_STATE)
+		value |= STOP_ABORT;
+	else if (cmd->data)
+		value |= WAIT_DATA | DATA_EXPECTED;
+	if (cmd->opcode == MMC_GO_IDLE_STATE)
+		value |= INIT_CLOCKS;
+	if (cmd->flags & MMC_RSP_PRESENT)
+		value |= RESP_EXPECTED;
+	if (cmd->flags & MMC_RSP_136)
+		value |= LONG_RESP;
+	if (cmd->flags & MMC_RSP_CRC)
+		value |= CHECK_CRC;
+
+	reinit_completion(&sd->done);
+	writel(~0U, sd->base + RAW);
+	writel(cmd->arg, sd->base + ARG);
+	writel(value, sd->base + CMD);
+	/* RAW latches even with the mask clear. Arm only after issuing CMD. */
+	writel(CMD_DONE | CMD_ERRORS, sd->base + IRQ_MASK);
+	if (!wait_for_completion_timeout(&sd->done, msecs_to_jiffies(250))) {
+		/* Drain a racing handler before resetting or reusing done. */
+		writel(0, sd->base + IRQ_MASK);
+		readl(sd->base + IRQ_MASK);
+		synchronize_irq(sd->irq);
+		return -ETIMEDOUT;
+	}
+	if (sd->result & RESP_TIMEOUT)
+		return -ETIMEDOUT;
+	if (sd->result & RESP_CRC_ERR)
+		return -EILSEQ;
+	if (sd->result & CMD_ERRORS)
+		return -EIO;
+
+	if (cmd->flags & MMC_RSP_136) {
+		for (i = 0; i < 4; i++)
+			cmd->resp[i] = readl(sd->base + RESP + 4 * (3 - i));
+	} else if (cmd->flags & MMC_RSP_PRESENT) {
+		cmd->resp[0] = readl(sd->base + RESP);
+	}
+	if (cmd->flags & MMC_RSP_BUSY)
+		return readl_poll_timeout(sd->base + STATUS, status,
+					  !(status & DATA_BUSY), 10, 1000000);
 	return 0;
 }
 
@@ -128,9 +215,10 @@ static void d21x_request(struct mmc_host *mmc, struct mmc_request *mrq)
 	struct d21x_sd *sd = mmc_priv(mmc);
 	struct mmc_command *cmd = mrq->cmd;
 	struct mmc_data *data = mrq->data;
-	u32 value = START | HOLD | WAIT_DATA | cmd->opcode;
-	int i;
+	struct mmc_command *stop = mrq->stop;
 
+	if (data)
+		data->bytes_xfered = 0;
 	cmd->error = sd->clock_error;
 	if (cmd->error)
 		goto done;
@@ -138,50 +226,34 @@ static void d21x_request(struct mmc_host *mmc, struct mmc_request *mrq)
 		cmd->error = -EROFS;
 		goto done;
 	}
+	if (mrq->sbc || (stop && stop->opcode != MMC_STOP_TRANSMISSION)) {
+		cmd->error = -EOPNOTSUPP;
+		goto done;
+	}
 	if (data) {
-		if (!data->blksz || data->blocks > sizeof(sd->buf) / data->blksz) {
+		if (!data->blksz || !data->blocks ||
+		    data->blocks > sizeof(sd->buf) / data->blksz ||
+		    (data->blocks > 1 && !stop)) {
 			cmd->error = -EINVAL;
 			goto done;
 		}
-		if (data->blocks > 1)
-			value |= BIT(12); /* Auto CMD12 */
 		writel(data->blocks, sd->base + BLOCKS);
 		writel(data->blksz, sd->base + BLKSIZE);
-		value |= BIT(9);
 	}
-	if (cmd->opcode == MMC_GO_IDLE_STATE)
-		value |= INIT_CLOCKS;
-	if (cmd->flags & MMC_RSP_PRESENT)
-		value |= BIT(6);
-	if (cmd->flags & MMC_RSP_136)
-		value |= BIT(7);
-	if (cmd->flags & MMC_RSP_CRC)
-		value |= BIT(8);
-
-	reinit_completion(&sd->done);
-	writel(~0U, sd->base + RAW);
-	writel(CMD_DONE | CMD_ERRORS, sd->base + IRQ_MASK);
-	writel(cmd->arg, sd->base + ARG);
-	writel(value, sd->base + CMD);
-	if (!wait_for_completion_timeout(&sd->done, msecs_to_jiffies(250)) ||
-	    (sd->result & BIT(8))) {
-		writel(0, sd->base + IRQ_MASK);
-		synchronize_irq(sd->irq);
-		cmd->error = -ETIMEDOUT;
-	} else if (sd->result & CMD_ERRORS) {
-		cmd->error = -EILSEQ;
-	} else {
-		if (cmd->flags & MMC_RSP_136) {
-			for (i = 0; i < 4; i++)
-				cmd->resp[i] = readl(sd->base + RESP + 4 * (3 - i));
-		} else {
-			cmd->resp[0] = readl(sd->base + RESP);
-		}
-		if (data)
-			data->error = d21x_read(sd, data);
+	cmd->error = d21x_command(sd, cmd);
+	if (!cmd->error && data) {
+		data->error = d21x_read(sd, data);
+		/* Explicit CMD12 preserves the stop response and can abort an
+		 * incomplete read without waiting for the missing data.
+		 */
+		if (stop)
+			stop->error = d21x_command(sd, stop);
 	}
-	if (cmd->error || (data && data->error))
-		writel(IRQ_ENABLE | BIT(1), sd->base + CONTROL);
+	if (cmd->error || (data && data->error) || (stop && stop->error)) {
+		sd->clock_error = d21x_reset(sd, HOST_RESET | FIFO_RESET);
+		if (!sd->clock_error)
+			d21x_ios(mmc, &mmc->ios);
+	}
 done:
 	mmc_request_done(mmc, mrq);
 }
@@ -195,6 +267,7 @@ static const struct mmc_host_ops d21x_ops = {
 	.request = d21x_request,
 	.set_ios = d21x_ios,
 	.get_ro = d21x_ro,
+	.get_cd = mmc_gpio_get_cd,
 };
 
 static int d21x_probe(struct platform_device *pdev)
@@ -204,7 +277,6 @@ static int d21x_probe(struct platform_device *pdev)
 	struct mmc_host *mmc;
 	struct d21x_sd *sd;
 	int irq, ret;
-	u32 val;
 
 	mmc = devm_mmc_alloc_host(dev, sizeof(*sd));
 	if (!mmc)
@@ -223,14 +295,9 @@ static int d21x_probe(struct platform_device *pdev)
 	rst = devm_reset_control_get_exclusive_deasserted(dev, NULL);
 	if (IS_ERR(rst))
 		return PTR_ERR(rst);
-	writel(7, sd->base + CONTROL);
-	ret = readl_poll_timeout(sd->base + CONTROL, val, !(val & 7), 10, 100000);
+	ret = d21x_reset(sd, HOST_RESET | FIFO_RESET | DMA_RESET);
 	if (ret)
 		return ret;
-	writel(0, sd->base + IRQ_MASK);
-	writel(~0U, sd->base + RAW);
-	writel(~0U, sd->base + TIMEOUT_REG);
-	writel(IRQ_ENABLE, sd->base + CONTROL);
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
 		return irq;
@@ -257,7 +324,15 @@ static int d21x_probe(struct platform_device *pdev)
 
 static void d21x_remove(struct platform_device *pdev)
 {
-	mmc_remove_host(platform_get_drvdata(pdev));
+	struct mmc_host *mmc = platform_get_drvdata(pdev);
+	struct d21x_sd *sd = mmc_priv(mmc);
+
+	mmc_remove_host(mmc);
+	writel(0, sd->base + IRQ_MASK);
+	writel(0, sd->base + CONTROL);
+	readl(sd->base + CONTROL);
+	synchronize_irq(sd->irq);
+	writel(~0U, sd->base + RAW);
 }
 
 static const struct of_device_id d21x_match[] = {
