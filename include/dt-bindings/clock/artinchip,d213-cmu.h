@@ -31,4 +31,6 @@
 #define D213_I2S1	23
 #define D213_I2S0_APB	24
 #define D213_I2S1_APB	25
+#define D213_DVP	26
+#define D213_PWM	27
 #endif
