@@ -265,6 +265,8 @@ reset:
 
 static int aic_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 {
+	/* SMBus emulation handles the PEC byte but passes the client flag. */
+	const u16 supported = I2C_M_RD | I2C_M_DMA_SAFE | I2C_M_RECV_LEN | I2C_CLIENT_PEC;
 	struct aic_i2c *i2c = i2c_get_adapdata(adap);
 	int i, ret, disabled;
 	u32 val;
@@ -272,7 +274,7 @@ static int aic_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 	/* The target register is writable only while disabled. */
 	for (i = 0; i < num; i++) {
 		if (msgs[i].addr > 0x7f || msgs[i].addr != msgs[0].addr ||
-		    (msgs[i].flags & ~(I2C_M_RD | I2C_M_DMA_SAFE | I2C_M_RECV_LEN)))
+		    (msgs[i].flags & ~supported))
 			return -EOPNOTSUPP;
 		if ((msgs[i].flags & I2C_M_RECV_LEN) &&
 		    (i != num - 1 || !(msgs[i].flags & I2C_M_RD) || msgs[i].len > 2))
