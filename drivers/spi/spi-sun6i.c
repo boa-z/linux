@@ -650,13 +650,6 @@ static int sun6i_spi_probe(struct platform_device *pdev)
 	if (irq < 0)
 		return irq;
 
-	ret = devm_request_irq(&pdev->dev, irq, sun6i_spi_handler,
-			       0, "sun6i-spi", sspi);
-	if (ret) {
-		dev_err(&pdev->dev, "Cannot request IRQ\n");
-		return ret;
-	}
-
 	sspi->host = host;
 	sspi->cfg = of_device_get_match_data(&pdev->dev);
 
@@ -728,6 +721,16 @@ static int sun6i_spi_probe(struct platform_device *pdev)
 		goto err_free_dma_rx;
 	}
 
+	/* Quiesce any firmware transfer before the handler can run. */
+	sun6i_spi_write(sspi, SUN6I_INT_CTL_REG, 0);
+	sun6i_spi_write(sspi, SUN6I_INT_STA_REG, ~0);
+	ret = devm_request_irq(&pdev->dev, irq, sun6i_spi_handler,
+			       0, "sun6i-spi", sspi);
+	if (ret) {
+		dev_err(&pdev->dev, "Cannot request IRQ\n");
+		goto err_suspend;
+	}
+
 	pm_runtime_set_autosuspend_delay(&pdev->dev, SUN6I_AUTOSUSPEND_TIMEOUT);
 	pm_runtime_use_autosuspend(&pdev->dev);
 	pm_runtime_set_active(&pdev->dev);
@@ -743,6 +746,7 @@ static int sun6i_spi_probe(struct platform_device *pdev)
 
 err_pm_disable:
 	pm_runtime_disable(&pdev->dev);
+err_suspend:
 	sun6i_spi_runtime_suspend(&pdev->dev);
 err_free_dma_rx:
 	if (host->dma_rx)
