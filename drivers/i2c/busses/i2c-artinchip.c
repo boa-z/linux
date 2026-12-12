@@ -137,6 +137,8 @@ static int aic_i2c_service(struct aic_i2c *i2c, bool stop)
 	while (i2c->index < i2c->num) {
 		struct i2c_msg *msg = &i2c->msgs[i2c->index];
 		bool read = msg->flags & I2C_M_RD;
+		unsigned int len = msg->len;
+		bool need_count = false;
 
 		if (ready && (!read || ready > i2c->issued - i2c->received))
 			return -EIO;
@@ -145,14 +147,28 @@ static int aic_i2c_service(struct aic_i2c *i2c, bool stop)
 			ready--;
 		}
 
+		/* Request only the SMBus count byte until the STOP position is
+		 * known. The initial length includes the count and optional PEC.
+		 */
+		if (msg->flags & I2C_M_RECV_LEN) {
+			if (!i2c->received) {
+				need_count = true;
+				len = 1;
+			} else {
+				if (!msg->buf[0] || msg->buf[0] > I2C_SMBUS_BLOCK_MAX)
+					return -EPROTO;
+				len += msg->buf[0];
+			}
+		}
+
 		/* Each outstanding read reserves space for one response. */
-		while (!stop && space > 0 && i2c->issued < msg->len &&
+		while (!stop && space > 0 && i2c->issued < len &&
 		       (!read || i2c->issued - i2c->received < AIC_DEPTH)) {
 			u32 cmd = read ? AIC_READ : msg->buf[i2c->issued];
 
 			if (i2c->index && !i2c->issued)
 				cmd |= AIC_RESTART;
-			if (i2c->index == i2c->num - 1 && i2c->issued == msg->len - 1)
+			if (!need_count && i2c->index == i2c->num - 1 && i2c->issued == len - 1)
 				cmd |= AIC_STOP;
 			writel(cmd, i2c->base + AIC_DATA);
 			i2c->issued++;
@@ -161,12 +177,12 @@ static int aic_i2c_service(struct aic_i2c *i2c, bool stop)
 				return aic_i2c_abort_error(i2c);
 		}
 
-		if (i2c->issued < msg->len) {
+		if (i2c->issued < len) {
 			if (!read || i2c->issued - i2c->received < AIC_DEPTH)
 				mask |= AIC_TX_EMPTY;
 			break;
 		}
-		if (read && i2c->received < msg->len)
+		if (read && i2c->received < len)
 			break;
 		i2c->index++;
 		i2c->issued = 0;
@@ -256,7 +272,10 @@ static int aic_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 	/* The target register is writable only while disabled. */
 	for (i = 0; i < num; i++) {
 		if (msgs[i].addr > 0x7f || msgs[i].addr != msgs[0].addr ||
-		    (msgs[i].flags & ~(I2C_M_RD | I2C_M_DMA_SAFE)))
+		    (msgs[i].flags & ~(I2C_M_RD | I2C_M_DMA_SAFE | I2C_M_RECV_LEN)))
+			return -EOPNOTSUPP;
+		if ((msgs[i].flags & I2C_M_RECV_LEN) &&
+		    (i != num - 1 || !(msgs[i].flags & I2C_M_RD) || msgs[i].len > 2))
 			return -EOPNOTSUPP;
 	}
 
@@ -297,12 +316,18 @@ static int aic_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 
 disable:
 	disabled = aic_i2c_disable(i2c, ret != 0);
-	return disabled ?: ret ?: num;
+	if (disabled || ret)
+		return disabled ?: ret;
+
+	/* Preserve the original lengths across arbitration retries. */
+	if (msgs[num - 1].flags & I2C_M_RECV_LEN)
+		msgs[num - 1].len += msgs[num - 1].buf[0];
+	return num;
 }
 
 static u32 aic_i2c_func(struct i2c_adapter *adap)
 {
-	return I2C_FUNC_I2C | (I2C_FUNC_SMBUS_EMUL & ~I2C_FUNC_SMBUS_QUICK);
+	return I2C_FUNC_I2C | (I2C_FUNC_SMBUS_EMUL_ALL & ~I2C_FUNC_SMBUS_QUICK);
 }
 
 static const struct i2c_algorithm aic_i2c_algo = {
