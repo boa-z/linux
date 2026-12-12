@@ -255,6 +255,16 @@
 			status = "disabled";
 		};
 
+		pwm: pwm@19240000 {
+			compatible = "artinchip,d213-pwm";
+			reg = <0 0x19240000 0 0x1000>;
+			interrupts-extended = <&plic 90 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_PWM>;
+			resets = <&cmu D213_PWM>;
+			#pwm-cells = <3>;
+			status = "disabled";
+		};
+
 		clint@24000000 {
 			compatible = "artinchip,d213-clint", "thead,c900-clint";
 			reg = <0 0x24000000 0 0x10000>;
