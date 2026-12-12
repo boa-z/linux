@@ -1682,6 +1682,10 @@ static const struct of_device_id sun4i_i2s_match[] = {
 		.compatible = "allwinner,sun50i-r329-i2s",
 		.data = &sun50i_r329_i2s_quirks,
 	},
+	{
+		.compatible = "artinchip,d213-i2s",
+		.data = &sun50i_h6_i2s_quirks,
+	},
 	{}
 };
 MODULE_DEVICE_TABLE(of, sun4i_i2s_match);
