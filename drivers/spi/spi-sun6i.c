@@ -55,7 +55,10 @@
 #define SUN6I_INT_CTL_RF_OVF			BIT(8)
 #define SUN6I_INT_CTL_TC			BIT(12)
 
-#define D21X_INT_RX_ERR			(SUN6I_INT_CTL_RF_OVF | BIT(9))
+#define D21X_INT_CTL_RF_UDR		BIT(9)
+#define D21X_INT_CTL_TF_OVF		BIT(10)
+#define D21X_INT_FIFO_ERR		(SUN6I_INT_CTL_RF_OVF | D21X_INT_CTL_RF_UDR | \
+					 D21X_INT_CTL_TF_OVF)
 
 #define SUN6I_INT_STA_REG		0x14
 
@@ -503,6 +506,8 @@ static int sun6i_spi_transfer_one(struct spi_controller *host,
 
 	/* Enable the interrupts */
 	reg = SUN6I_INT_CTL_TC;
+	if (sspi->cfg->fifo_bursts)
+		reg |= D21X_INT_FIFO_ERR;
 
 	if (!use_dma) {
 		if (rx_len > sspi->cfg->fifo_depth)
@@ -557,7 +562,7 @@ static int sun6i_spi_transfer_one(struct spi_controller *host,
 	if (sspi->cfg->fifo_bursts) {
 		if (use_dma)
 			sun6i_spi_write(sspi, SUN6I_FIFO_CTL_REG, 0);
-		if (!ret && (sun6i_spi_read(sspi, SUN6I_INT_STA_REG) & D21X_INT_RX_ERR))
+		if (!ret && (sun6i_spi_read(sspi, SUN6I_INT_STA_REG) & D21X_INT_FIFO_ERR))
 			ret = -EIO;
 		if (ret) {
 			/* A stalled exchange ignores the next XCH until reset. */
@@ -585,8 +590,21 @@ static irqreturn_t sun6i_spi_handler(int irq, void *dev_id)
 	u32 status = sun6i_spi_read(sspi, SUN6I_INT_STA_REG);
 
 	/* Never service a masked FIFO event while DMA owns the buffer. */
-	if (sspi->cfg->fifo_bursts)
+	if (sspi->cfg->fifo_bursts) {
 		status &= sun6i_spi_read(sspi, SUN6I_INT_CTL_REG);
+		if (status & D21X_INT_FIFO_ERR) {
+			/*
+			 * An overrun can prevent TC or the final DMA request.
+			 * Mask the IRQ but leave the W1C error latched until
+			 * transfer_one() checks it and resets the controller.
+			 * TC may already have woken the first waiter.
+			 */
+			sun6i_spi_write(sspi, SUN6I_INT_CTL_REG, 0);
+			complete(&sspi->done);
+			complete(&sspi->dma_rx_done);
+			return IRQ_HANDLED;
+		}
+	}
 
 	/* Transfer complete */
 	if (status & SUN6I_INT_CTL_TC) {
