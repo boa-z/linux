@@ -322,8 +322,21 @@ static void de_crtc_enable(struct drm_crtc *crtc, struct drm_atomic_commit *stat
 	de->running = true;
 	drm_crtc_vblank_on(crtc);
 	de_commit(de);
-	writel(1, de->base + DE_TIMING_CTRL);
 }
+
+/* Start scanout after the panel and the output bridge are prepared. */
+static void de_encoder_enable(struct drm_encoder *encoder,
+			      struct drm_atomic_commit *state)
+{
+	struct aic_de *de = to_de(encoder->dev);
+
+	if (de->running)
+		writel(1, de->base + DE_TIMING_CTRL);
+}
+
+static const struct drm_encoder_helper_funcs de_encoder_helpers = {
+	.atomic_enable = de_encoder_enable,
+};
 
 static void de_crtc_disable(struct drm_crtc *crtc, struct drm_atomic_commit *state)
 {
@@ -411,6 +424,7 @@ static int de_modeset_init(struct aic_de *de, struct drm_bridge *bridge)
 	ret = drmm_encoder_init(drm, &de->encoder, NULL, DRM_MODE_ENCODER_NONE, NULL);
 	if (ret)
 		return ret;
+	drm_encoder_helper_add(&de->encoder, &de_encoder_helpers);
 	de->encoder.possible_crtcs = drm_crtc_mask(&de->crtc);
 	ret = drm_bridge_attach(&de->encoder, bridge, NULL, DRM_BRIDGE_ATTACH_NO_CONNECTOR);
 	if (ret)

@@ -141,7 +141,7 @@ static const struct drm_bridge_funcs d21x_lvds_funcs = {
 	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
 	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
 	.atomic_check = d21x_lvds_check,
-	.atomic_enable = d21x_lvds_enable,
+	.atomic_pre_enable = d21x_lvds_enable,
 	.atomic_disable = d21x_lvds_disable,
 };
 
