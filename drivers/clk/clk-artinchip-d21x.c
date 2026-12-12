@@ -3,6 +3,7 @@
 #include <linux/bitfield.h>
 #include <linux/clk-provider.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/math64.h>
 #include <linux/platform_device.h>
 #include <linux/reset-controller.h>
@@ -10,6 +11,13 @@
 
 #define PLL_INT1	0x004
 #define PLL_FRA0	0x020
+#define PLL_FRA2	0x028
+#define FRA2_CFG	0x068
+#define FRA2_SDM	0x088
+#define DISP_DIV	0x220
+#define PLL_EN		BIT(16)
+#define PLL_LOCK	BIT(17)
+#define PLL_SYS		BIT(18)
 #define FRA0_CFG	0x060
 #define AHB0		0x110
 #define APB0		0x120
@@ -28,6 +36,12 @@ static const u16 d21x_regs[] = {
 	[D213_SPI0] = 0x460,
 	[D213_DMA] = 0x410,
 	[D213_SDMC1] = 0x474,
+	[D213_I2C3] = 0x96c,
+	[D213_RTC] = 0x908,
+	[D213_USBH1] = 0x424,
+	[D213_USBPHY1] = 0x434,
+	[D213_DE] = 0x8c0,
+	[D213_LVDS] = 0x884,
 };
 
 struct d21x_cmu {
@@ -176,17 +190,156 @@ static struct clk_hw *d21x_module(struct device *dev, struct d21x_cmu *cmu,
 						   reg, 8, 0, &cmu->lock);
 }
 
+/* Single-link LVDS serializes seven bits per pixel clock. Only FRA2 and
+ * DISP_DIV belong to this path. Never retune the CPU or SPI/DDR PLLs.
+ */
+struct d21x_sclk {
+	struct clk_hw hw;
+	void __iomem *base;
+};
+
+static unsigned long d21x_sclk_rate(struct clk_hw *hw, unsigned long parent)
+{
+	struct d21x_sclk *clk = container_of(hw, struct d21x_sclk, hw);
+	struct d21x_pll pll = {
+		.gen = clk->base + PLL_FRA2,
+		.frac = clk->base + FRA2_CFG,
+	};
+
+	return d21x_pll_recalc_rate(&pll.hw, parent) >> (readl(clk->base + DISP_DIV) & 7);
+}
+
+static int d21x_sclk_determine(struct clk_hw *hw, struct clk_rate_request *req)
+{
+	/* 24 MHz / 2 * 91 = 1092 MHz VCO, post-divider 3. */
+	if (req->best_parent_rate != 24000000 || req->min_rate > 364000000 ||
+	    req->max_rate < 364000000)
+		return -EINVAL;
+	req->rate = 364000000;
+	return 0;
+}
+
+static int d21x_sclk_set(struct clk_hw *hw, unsigned long rate, unsigned long parent)
+{
+	struct d21x_sclk *clk = container_of(hw, struct d21x_sclk, hw);
+	void __iomem *base = clk->base;
+	u32 old = readl(base + PLL_FRA2);
+	u32 cfg = readl(base + FRA2_CFG);
+	u32 sdm = readl(base + FRA2_SDM);
+	u32 gen, val;
+	int ret;
+
+	if (rate != 364000000 || parent != 24000000)
+		return -EINVAL;
+	writel(old & ~PLL_OUT, base + PLL_FRA2);
+	writel(cfg & ~PLL_FRAC_ENABLE, base + FRA2_CFG);
+	writel(sdm & ~BIT(31), base + FRA2_SDM);
+	gen = old & ~(PLL_OUT | PLL_N | PLL_M | PLL_P | PLL_LOCK);
+	gen |= PLL_SYS | PLL_EN | PLL_M_ENABLE | FIELD_PREP(PLL_N, 90) |
+	       FIELD_PREP(PLL_M, 2) | PLL_P;
+	writel(gen, base + PLL_FRA2);
+	ret = readl_poll_timeout(base + PLL_FRA2, val, val & PLL_LOCK, 5, 10000);
+	if (ret) {
+		writel(cfg, base + FRA2_CFG);
+		writel(sdm, base + FRA2_SDM);
+		writel(old, base + PLL_FRA2);
+		return ret;
+	}
+	val = readl(base + DISP_DIV);
+	writel(val & ~GENMASK(2, 0), base + DISP_DIV);
+	writel(gen | PLL_OUT, base + PLL_FRA2);
+	return 0;
+}
+
+static const struct clk_ops d21x_sclk_ops = {
+	.recalc_rate = d21x_sclk_rate,
+	.determine_rate = d21x_sclk_determine,
+	.set_rate = d21x_sclk_set,
+};
+
+static unsigned long d21x_pix_rate(struct clk_hw *hw, unsigned long parent)
+{
+	struct d21x_sclk *clk = container_of(hw, struct d21x_sclk, hw);
+	u32 div = readl(clk->base + DISP_DIV);
+
+	switch (FIELD_GET(GENMASK(13, 12), div)) {
+	case 0:
+		parent >>= FIELD_GET(GENMASK(11, 10), div);
+		return parent / (FIELD_GET(GENMASK(8, 4), div) + 1);
+	case 1:
+		return parent * 2 / 7;
+	case 2:
+		return parent * 2 / 9;
+	default:
+		return 0;
+	}
+}
+
+static int d21x_pix_determine(struct clk_hw *hw, struct clk_rate_request *req)
+{
+	if (req->min_rate > 52000000 || req->max_rate < 52000000)
+		return -EINVAL;
+	req->best_parent_rate = 364000000;
+	req->rate = 52000000;
+	return 0;
+}
+
+static int d21x_pix_set(struct clk_hw *hw, unsigned long rate, unsigned long parent)
+{
+	struct d21x_sclk *clk = container_of(hw, struct d21x_sclk, hw);
+	void __iomem *reg = clk->base + DISP_DIV;
+	u32 val = readl(reg);
+
+	if (rate != 52000000 || parent != rate * 7)
+		return -EINVAL;
+	val &= ~(GENMASK(13, 10) | GENMASK(8, 4));
+	writel(val | FIELD_PREP(GENMASK(8, 4), 6), reg);
+	return 0;
+}
+
+static const struct clk_ops d21x_pix_ops = {
+	.recalc_rate = d21x_pix_rate,
+	.determine_rate = d21x_pix_determine,
+	.set_rate = d21x_pix_set,
+};
+
+static struct clk_hw *d21x_display(struct device *dev, struct d21x_cmu *cmu,
+				   struct clk_hw *sclk)
+{
+	const struct clk_parent_data osc = { .index = 0 };
+	struct clk_init_data init = {
+		.name = sclk ? "pix" : "sclk",
+		.ops = sclk ? &d21x_pix_ops : &d21x_sclk_ops,
+		.flags = sclk ? CLK_SET_RATE_PARENT : 0,
+		.parent_data = sclk ? NULL : &osc,
+		.parent_hws = sclk ? (const struct clk_hw *[]){ sclk } : NULL,
+		.num_parents = 1,
+	};
+	struct d21x_sclk *clk;
+	int ret;
+
+	clk = devm_kzalloc(dev, sizeof(*clk), GFP_KERNEL);
+	if (!clk)
+		return ERR_PTR(-ENOMEM);
+	clk->base = cmu->base;
+	clk->hw.init = &init;
+	ret = devm_clk_hw_register(dev, &clk->hw);
+	return ret ? ERR_PTR(ret) : &clk->hw;
+}
+
 static int d21x_cmu_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct clk_hw *int1, *fra0, *apb, *ahb;
+	const struct clk_parent_data osc = { .index = 0 };
+	const struct clk_parent_data losc = { .index = 1 };
+	struct clk_hw *int1, *fra0, *apb, *ahb, *sclk, *bus;
 	struct clk_hw_onecell_data *data;
 	struct d21x_cmu *cmu;
 	unsigned int i;
 	int ret;
 
 	cmu = devm_kzalloc(dev, sizeof(*cmu), GFP_KERNEL);
-	data = devm_kzalloc(dev, struct_size(data, hws, ARRAY_SIZE(d21x_regs)), GFP_KERNEL);
+	data = devm_kzalloc(dev, struct_size(data, hws, D213_SCLK + 1), GFP_KERNEL);
 	if (!cmu || !data)
 		return -ENOMEM;
 	spin_lock_init(&cmu->lock);
@@ -207,7 +360,28 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	if (IS_ERR(ahb))
 		return PTR_ERR(ahb);
 
-	data->num = ARRAY_SIZE(d21x_regs);
+	data->num = D213_SCLK + 1;
+	/* D213 APB1 is wired directly to the 24 MHz oscillator. */
+	data->hws[D213_I2C3] = devm_clk_hw_register_gate_parent_data(dev, "i2c3", &osc, 0,
+			cmu->base + d21x_regs[D213_I2C3], 12, 0, &cmu->lock);
+	data->hws[D213_RTC] = devm_clk_hw_register_gate_parent_data(dev, "rtc", &losc, 0,
+			cmu->base + d21x_regs[D213_RTC], 12, 0, &cmu->lock);
+	data->hws[D213_USBH1] = devm_clk_hw_register_gate_parent_hw(dev, "usbh1", ahb, 0,
+			cmu->base + d21x_regs[D213_USBH1], 12, 0, &cmu->lock);
+	data->hws[D213_USBPHY1] = devm_clk_hw_register_gate_parent_data(dev, "usbphy1", &osc, 0,
+			cmu->base + d21x_regs[D213_USBPHY1], 8, 0, &cmu->lock);
+	data->hws[D213_DE] = d21x_module(dev, cmu, int1, D213_DE, "de-div", "de-bus", "de");
+	sclk = d21x_display(dev, cmu, NULL);
+	if (IS_ERR(sclk))
+		return PTR_ERR(sclk);
+	data->hws[D213_SCLK] = sclk;
+	data->hws[D213_PIX] = d21x_display(dev, cmu, sclk);
+	bus = devm_clk_hw_register_gate_parent_hw(dev, "lvds-bus", sclk, 0,
+			cmu->base + d21x_regs[D213_LVDS], 12, 0, &cmu->lock);
+	if (IS_ERR(bus))
+		return PTR_ERR(bus);
+	data->hws[D213_LVDS] = devm_clk_hw_register_gate_parent_hw(dev, "lvds", bus, 0,
+			cmu->base + d21x_regs[D213_LVDS], 8, 0, &cmu->lock);
 	data->hws[D213_DMA] = devm_clk_hw_register_gate_parent_hw(dev, "dma", ahb, 0,
 			cmu->base + d21x_regs[D213_DMA], 12, 0, &cmu->lock);
 	data->hws[D213_SDMC1] = d21x_module(dev, cmu, fra0, D213_SDMC1, "sdmc1-div",
