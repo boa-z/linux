@@ -69,6 +69,7 @@ static void d21x_config(struct d21x *pc, unsigned int offset, u32 mask, u32 val)
 }
 
 static const unsigned int uart0_pins[] = { 0, 1 };
+static const unsigned int sdmc1_pins[] = { 24, 25, 26, 27, 28, 29, 30 };
 static const unsigned int spi0_pins[] = { 12, 13, 14, 15, 16, 17 };
 
 static const struct {
@@ -78,6 +79,7 @@ static const struct {
 	u8 mux;
 } groups[] = {
 	{ "uart0", uart0_pins, ARRAY_SIZE(uart0_pins), 5 },
+	{ "sdmc1", sdmc1_pins, ARRAY_SIZE(sdmc1_pins), 2 },
 	{ "spi0", spi0_pins, ARRAY_SIZE(spi0_pins), 3 },
 };
 
