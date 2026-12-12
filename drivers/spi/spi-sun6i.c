@@ -13,6 +13,8 @@
 #include <linux/device.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
+#include <linux/scatterlist.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -52,6 +54,8 @@
 #define SUN6I_INT_CTL_TF_ERQ			BIT(4)
 #define SUN6I_INT_CTL_RF_OVF			BIT(8)
 #define SUN6I_INT_CTL_TC			BIT(12)
+
+#define D21X_INT_RX_ERR			(SUN6I_INT_CTL_RF_OVF | BIT(9))
 
 #define SUN6I_INT_STA_REG		0x14
 
@@ -110,6 +114,7 @@ struct sun6i_spi {
 
 	struct completion	done;
 	struct completion	dma_rx_done;
+	int			irq;
 
 	const u8		*tx_buf;
 	u8			*rx_buf;
@@ -227,6 +232,18 @@ static int sun6i_spi_prepare_dma(struct sun6i_spi *sspi,
 				DMA_SLAVE_BUSWIDTH_4_BYTES : DMA_SLAVE_BUSWIDTH_1_BYTE,
 			.src_maxburst = 8,
 		};
+
+		if (sspi->cfg->fifo_bursts) {
+			struct scatterlist *sg;
+			unsigned int i;
+
+			/* Each mapped segment must hold whole 8-word requests. */
+			for_each_sgtable_dma_sg(&tfr->rx_sg, sg, i) {
+				if (!IS_ALIGNED(sg_dma_address(sg), 8) ||
+				    !IS_ALIGNED(sg_dma_len(sg), 32))
+					return -EINVAL;
+			}
+		}
 
 		ret = dmaengine_slave_config(host->dma_rx, &rxconf);
 		if (ret)
@@ -475,6 +492,12 @@ static int sun6i_spi_transfer_one(struct spi_controller *host,
 	} else {
 		ret = sun6i_spi_prepare_dma(sspi, tfr);
 		if (ret) {
+			if (sspi->cfg->fifo_bursts) {
+				/* No XCH yet. Let the core unmap before PIO. */
+				sun6i_spi_write(sspi, SUN6I_FIFO_CTL_REG, 0);
+				tfr->error |= SPI_TRANS_FAIL_NO_START;
+				return ret;
+			}
 			dev_warn(&host->dev,
 				 "%s: prepare DMA failed, ret=%d",
 				 dev_name(&spi->dev), ret);
@@ -529,7 +552,25 @@ static int sun6i_spi_transfer_one(struct spi_controller *host,
 
 	sun6i_spi_write(sspi, SUN6I_INT_CTL_REG, 0);
 
-	if (ret && use_dma) {
+	if (sspi->cfg->fifo_bursts) {
+		if (use_dma) {
+			sun6i_spi_write(sspi, SUN6I_FIFO_CTL_REG, 0);
+			if (sun6i_spi_read(sspi, SUN6I_INT_STA_REG) & D21X_INT_RX_ERR)
+				ret = -EIO;
+		}
+		if (ret) {
+			/* A stalled exchange ignores the next XCH until reset. */
+			synchronize_irq(sspi->irq);
+			if (use_dma)
+				dmaengine_terminate_sync(host->dma_rx);
+			sun6i_spi_write(sspi, SUN6I_GBL_CTL_REG, SUN6I_GBL_CTL_RST);
+			if (readl_poll_timeout(sspi->base_addr + SUN6I_GBL_CTL_REG,
+					       reg, !(reg & SUN6I_GBL_CTL_RST), 1, 1000))
+				return -ETIMEDOUT;
+			sun6i_spi_write(sspi, SUN6I_GBL_CTL_REG,
+					SUN6I_GBL_CTL_MASTER | SUN6I_GBL_CTL_TP);
+		}
+	} else if (ret && use_dma) {
 		dmaengine_terminate_sync(host->dma_rx);
 		dmaengine_terminate_sync(host->dma_tx);
 	}
@@ -541,6 +582,10 @@ static irqreturn_t sun6i_spi_handler(int irq, void *dev_id)
 {
 	struct sun6i_spi *sspi = dev_id;
 	u32 status = sun6i_spi_read(sspi, SUN6I_INT_STA_REG);
+
+	/* Never service a masked FIFO event while DMA owns the buffer. */
+	if (sspi->cfg->fifo_bursts)
+		status &= sun6i_spi_read(sspi, SUN6I_INT_CTL_REG);
 
 	/* Transfer complete */
 	if (status & SUN6I_INT_CTL_TC) {
@@ -636,30 +681,42 @@ static bool sun6i_spi_can_dma(struct spi_controller *host,
 	 */
 	/* D21x RX requests drain eight words per FIFO trigger. */
 	if (sspi->cfg->fifo_bursts) {
-		if (xfer->tx_buf || !xfer->rx_buf || !IS_ALIGNED(xfer->len, 32) ||
-		    !IS_ALIGNED((uintptr_t)xfer->rx_buf, 4))
+		if (host->fallback || xfer->tx_buf || !xfer->rx_buf ||
+		    !IS_ALIGNED(xfer->len, 32) || !IS_ALIGNED((uintptr_t)xfer->rx_buf, 8))
 			return false;
 	}
 
 	return xfer->len > sspi->cfg->fifo_depth;
 }
 
-/* Keep CS asserted across FIFO-sized bursts without relying on refill IRQs. */
-static int d21x_spi_optimize_message(struct spi_message *msg)
+/* Keep CS and message delays under core control, including DMA fallback. */
+static int d21x_spi_transfer_one(struct spi_controller *host,
+				 struct spi_device *spi, struct spi_transfer *xfer)
 {
-	struct spi_controller *host = msg->spi->controller;
 	struct sun6i_spi *sspi = spi_controller_get_devdata(host);
-	struct spi_transfer *xfer;
+	unsigned int depth = sspi->cfg->fifo_depth;
+	struct spi_transfer part;
+	unsigned int offset;
+	int ret;
 
-	if (host->can_dma) {
-		list_for_each_entry(xfer, &msg->transfers, transfer_list)
-			if (xfer->len > sspi->cfg->fifo_depth &&
-			    !host->can_dma(host, msg->spi, xfer))
-				goto split;
-		return 0;
+	if (xfer->len <= depth || (host->can_dma && host->can_dma(host, spi, xfer)))
+		return sun6i_spi_transfer_one(host, spi, xfer);
+
+	/* No refill IRQs. The last PIO exchange can be any byte count. */
+	part = *xfer;
+	for (offset = 0; offset < xfer->len; offset += part.len) {
+		part.len = min(depth, xfer->len - offset);
+		if (xfer->tx_buf)
+			part.tx_buf = xfer->tx_buf + offset;
+		if (xfer->rx_buf)
+			part.rx_buf = xfer->rx_buf + offset;
+		ret = sun6i_spi_transfer_one(host, spi, &part);
+		if (ret)
+			return ret;
+		xfer->effective_speed_hz = part.effective_speed_hz;
 	}
-split:
-	return spi_split_transfers_maxsize(host, msg, sspi->cfg->fifo_depth);
+
+	return 0;
 }
 
 static int sun6i_spi_probe(struct platform_device *pdev)
@@ -725,9 +782,11 @@ static int sun6i_spi_probe(struct platform_device *pdev)
 	}
 
 	if (sspi->cfg->fifo_bursts) {
-		host->optimize_message = d21x_spi_optimize_message;
+		sspi->irq = irq;
+		host->transfer_one = d21x_spi_transfer_one;
 		if (!device_property_present(&pdev->dev, "dmas"))
 			goto resume;
+		goto request_rx;
 	}
 
 	host->dma_tx = dma_request_chan(&pdev->dev, "tx");
@@ -739,6 +798,7 @@ static int sun6i_spi_probe(struct platform_device *pdev)
 		host->dma_tx = NULL;
 	}
 
+request_rx:
 	host->dma_rx = dma_request_chan(&pdev->dev, "rx");
 	if (IS_ERR(host->dma_rx)) {
 		if (PTR_ERR(host->dma_rx) == -EPROBE_DEFER) {
@@ -749,7 +809,7 @@ static int sun6i_spi_probe(struct platform_device *pdev)
 		host->dma_rx = NULL;
 	}
 
-	if (host->dma_tx && host->dma_rx) {
+	if (host->dma_rx && (sspi->cfg->fifo_bursts || host->dma_tx)) {
 		sspi->dma_addr_tx = mem->start + SUN6I_TXDATA_REG;
 		sspi->dma_addr_rx = mem->start + SUN6I_RXDATA_REG;
 		host->can_dma = sun6i_spi_can_dma;
