@@ -1009,6 +1009,31 @@ static const struct panel_desc armadeus_st0700_adapt = {
 	.bus_flags = DRM_BUS_FLAG_DE_HIGH | DRM_BUS_FLAG_PIXDATA_SAMPLE_NEGEDGE,
 };
 
+static const struct drm_display_mode artinchip_d213ecv_demo_mode = {
+	.clock = 52000,
+	.hdisplay = 1024,
+	.hsync_start = 1024 + 160,
+	.hsync_end = 1024 + 160 + 20,
+	.htotal = 1024 + 160 + 20 + 160,
+	.vdisplay = 600,
+	.vsync_start = 600 + 12,
+	.vsync_end = 600 + 12 + 3,
+	.vtotal = 600 + 12 + 3 + 20,
+	.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
+};
+
+static const struct panel_desc artinchip_d213ecv_demo = {
+	.modes = &artinchip_d213ecv_demo_mode,
+	.num_modes = 1,
+	.bpc = 8,
+	.delay = {
+		.enable = 40,
+	},
+	.bus_format = MEDIA_BUS_FMT_RGB888_1X7X4_SPWG,
+	.bus_flags = DRM_BUS_FLAG_DE_HIGH,
+	.connector_type = DRM_MODE_CONNECTOR_LVDS,
+};
+
 static const struct drm_display_mode auo_b101aw03_mode = {
 	.clock = 51450,
 	.hdisplay = 1024,
@@ -5747,6 +5772,9 @@ static const struct of_device_id platform_of_match[] = {
 	}, {
 		.compatible = "armadeus,st0700-adapt",
 		.data = &armadeus_st0700_adapt,
+	}, {
+		.compatible = "artinchip,d213ecv-demo-v4-0-panel",
+		.data = &artinchip_d213ecv_demo,
 	}, {
 		.compatible = "auo,b101aw03",
 		.data = &auo_b101aw03,
