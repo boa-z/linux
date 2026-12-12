@@ -184,6 +184,8 @@ patternProperties:
     description: Arrow Electronics
   "^artesyn,.*":
     description: Artesyn Embedded Technologies Inc.
+  "^artinchip,.*":
+    description: ArtInChip Technology Co., Ltd.
   "^asahi-kasei,.*":
     description: Asahi Kasei Corp.
   "^asc,.*":
