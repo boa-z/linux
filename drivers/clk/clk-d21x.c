@@ -10,6 +10,7 @@
 #define PLL_INT1	0x004
 #define PLL_FRA0	0x020
 #define FRA0_CFG	0x060
+#define AHB0		0x110
 #define APB0		0x120
 #define RESET_N		BIT(13)
 
@@ -17,6 +18,8 @@ static const u16 d21x_regs[] = {
 	[D21X_GPIO] = 0x83c,
 	[D21X_UART0] = 0x840,
 	[D21X_SPI0] = 0x460,
+	[D21X_DMA] = 0x410,
+	[D21X_SDMC1] = 0x474,
 };
 
 struct d21x_cmu {
@@ -93,7 +96,7 @@ static struct clk_hw *d21x_module(struct device *dev, struct d21x_cmu *cmu,
 static int d21x_cmu_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct clk_hw *int1, *fra0, *apb;
+	struct clk_hw *int1, *fra0, *apb, *ahb;
 	struct clk_hw_onecell_data *data;
 	struct d21x_cmu *cmu;
 	unsigned int i;
@@ -125,7 +128,20 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	if (IS_ERR(apb))
 		return PTR_ERR(apb);
 
+	val = readl(cmu->base + AHB0);
+	if (val & BIT(8))
+		ahb = devm_clk_hw_register_fixed_factor_parent_hw(dev, "ahb0", int1, 0,
+								 1, (val & 31) + 1);
+	else
+		ahb = devm_clk_hw_register_fixed_factor_index(dev, "ahb0", 0, 0, 1, 1);
+	if (IS_ERR(ahb))
+		return PTR_ERR(ahb);
+
 	data->num = ARRAY_SIZE(d21x_regs);
+	data->hws[D21X_DMA] = devm_clk_hw_register_gate_parent_hw(dev, "dma", ahb, 0,
+			cmu->base + d21x_regs[D21X_DMA], 12, 0, &cmu->lock);
+	data->hws[D21X_SDMC1] = d21x_module(dev, cmu, fra0, D21X_SDMC1, "sdmc1-div",
+					   "sdmc1-bus", "sdmc1", 0);
 	data->hws[D21X_GPIO] = devm_clk_hw_register_gate_parent_hw(dev, "gpio", apb, 0,
 			cmu->base + d21x_regs[D21X_GPIO], 12, 0, &cmu->lock);
 	data->hws[D21X_UART0] = d21x_module(dev, cmu, int1, D21X_UART0, "uart0-div",
