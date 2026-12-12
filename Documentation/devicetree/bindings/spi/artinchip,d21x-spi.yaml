@@ -26,6 +26,16 @@ properties:
     const: mod
   resets:
     maxItems: 1
+  dmas:
+    maxItems: 2
+  dma-names:
+    items:
+      - const: rx
+      - const: tx
+
+dependencies:
+  dmas: [dma-names]
+  dma-names: [dmas]
 
 required:
   - compatible
