@@ -183,6 +183,24 @@
 			status = "disabled";
 		};
 
+		can0: can@19230000 {
+			compatible = "artinchip,d213-can";
+			reg = <0 0x19230000 0 0x400>;
+			interrupts-extended = <&plic 88 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_CAN0>;
+			resets = <&cmu D213_CAN0>;
+			status = "disabled";
+		};
+
+		can1: can@19231000 {
+			compatible = "artinchip,d213-can";
+			reg = <0 0x19231000 0 0x400>;
+			interrupts-extended = <&plic 89 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_CAN1>;
+			resets = <&cmu D213_CAN1>;
+			status = "disabled";
+		};
+
 		clint@24000000 {
 			compatible = "artinchip,d213-clint", "thead,c900-clint";
 			reg = <0 0x24000000 0 0x10000>;
@@ -202,6 +220,16 @@
 };
 
 &pinctrl {
+	can0_pins: can0-pins {
+		function = "can0";
+		groups = "can0";
+	};
+
+	can1_pins: can1-pins {
+		function = "can1";
+		groups = "can1";
+	};
+
 	i2c3_pins: i2c3-pins {
 		function = "i2c3";
 		groups = "i2c3";
