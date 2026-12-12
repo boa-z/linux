@@ -91,6 +91,16 @@
 			status = "disabled";
 		};
 
+		gmac0: ethernet@10280000 {
+			compatible = "artinchip,d213-gmac";
+			reg = <0 0x10280000 0 0x10000>;
+			interrupts-extended = <&plic 39 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_GMAC0>;
+			resets = <&cmu D213_GMAC0>;
+			artinchip,syscfg = <&syscfg 0x410>;
+			status = "disabled";
+		};
+
 		spi0: spi@10400000 {
 			compatible = "artinchip,d213-spi";
 			reg = <0 0x10400000 0 0x1000>;
@@ -164,6 +174,15 @@
 			status = "disabled";
 		};
 
+		ve: video-codec@18c00000 {
+			compatible = "artinchip,d213-ve";
+			reg = <0 0x18c00000 0 0x4000>;
+			interrupts-extended = <&plic 61 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_VE>;
+			resets = <&cmu D213_VE>;
+			status = "disabled";
+		};
+
 		rtc: rtc@19030000 {
 			compatible = "artinchip,d213-rtc";
 			reg = <0 0x19030000 0 0x1000>;
@@ -233,6 +252,16 @@
 	i2c3_pins: i2c3-pins {
 		function = "i2c3";
 		groups = "i2c3";
+	};
+
+	rmii0_pins: rmii0-pins {
+		function = "rmii0";
+		groups = "rmii0";
+	};
+
+	clkout2_pins: clkout2-pins {
+		function = "clkout2";
+		groups = "clkout2";
 	};
 
 	sdmc1_pins: sdmc1-pins {
