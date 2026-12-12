@@ -39,6 +39,8 @@
 #define GE_GO		BIT(0)
 #define GE_RESET_N	BIT(2)
 #define GE_SRC_ENABLE	BIT(0)
+#define GE_FORMAT	GENMASK(14, 8)
+#define GE_RGB565	0x0e
 #define GE_ROTATION	GENMASK(5, 4)
 
 struct d213_ge {
@@ -61,6 +63,8 @@ struct d213_ctx {
 	struct v4l2_fh fh;
 	struct d213_ge *ge;
 	struct work_struct work;
+	u32 src_fmt;
+	u32 dst_fmt;
 	u32 width;
 	u32 height;
 	struct v4l2_ctrl_handler controls;
@@ -83,13 +87,23 @@ static irqreturn_t d213_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+static unsigned int d213_bpp(u32 fmt)
+{
+	return fmt == V4L2_PIX_FMT_RGB565 ? 2 : 4;
+}
+
+static u32 d213_format(u32 fmt)
+{
+	return FIELD_PREP(GE_FORMAT, fmt == V4L2_PIX_FMT_RGB565 ? GE_RGB565 : 0);
+}
+
 static unsigned int d213_size(struct d213_ctx *ctx, unsigned int type)
 {
 	unsigned int pixels = ctx->width * ctx->height;
 
 	if (V4L2_TYPE_IS_CAPTURE(type) && ctx->half)
 		pixels /= 4;
-	return pixels * 4;
+	return pixels * d213_bpp(V4L2_TYPE_IS_CAPTURE(type) ? ctx->dst_fmt : ctx->src_fmt);
 }
 
 static void d213_capture_size(struct d213_ctx *ctx, bool half, u32 *w, u32 *h)
@@ -146,16 +160,16 @@ static int d213_rotate(struct d213_ctx *ctx, dma_addr_t input, dma_addr_t output
 	if (ret)
 		goto disable_clk;
 
-	/* Format zero uses BGRA bytes in memory on both surfaces. */
 	writel(0, base + GE_CTRL);
 	writel(GE_DONE | GE_ERROR, base + GE_STATUS);
-	writel(GE_SRC_ENABLE | FIELD_PREP(GE_ROTATION, ctx->rotation), base + GE_SRC_CTRL);
+	writel(GE_SRC_ENABLE | FIELD_PREP(GE_ROTATION, ctx->rotation) |
+	       d213_format(ctx->src_fmt), base + GE_SRC_CTRL);
 	writel(ctx->height << 16 | ctx->width, base + GE_SRC_SIZE);
-	writel(ctx->width * 4, base + GE_SRC_PITCH);
+	writel(ctx->width * d213_bpp(ctx->src_fmt), base + GE_SRC_PITCH);
 	writel(input, base + GE_SRC_ADDR);
-	writel(0, base + GE_OUT_CTRL);
+	writel(d213_format(ctx->dst_fmt), base + GE_OUT_CTRL);
 	writel(h << 16 | w, base + GE_OUT_SIZE);
-	writel(w * 4, base + GE_OUT_PITCH);
+	writel(w * d213_bpp(ctx->dst_fmt), base + GE_OUT_PITCH);
 	writel(output, base + GE_OUT_ADDR);
 	d213_scale(ctx);
 
@@ -295,9 +309,9 @@ static int d213_querycap(struct file *file, void *priv, struct v4l2_capability *
 
 static int d213_enum_fmt(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 {
-	if (f->index)
+	if (f->index > 1)
 		return -EINVAL;
-	f->pixelformat = V4L2_PIX_FMT_ABGR32;
+	f->pixelformat = f->index ? V4L2_PIX_FMT_RGB565 : V4L2_PIX_FMT_ABGR32;
 	return 0;
 }
 
@@ -305,6 +319,8 @@ static int d213_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct d213_ctx *ctx = container_of(file_to_v4l2_fh(file), struct d213_ctx, fh);
 	struct v4l2_pix_format *pix = &f->fmt.pix;
+	u32 fmt = pix->pixelformat == V4L2_PIX_FMT_RGB565 ? V4L2_PIX_FMT_RGB565 :
+		  V4L2_PIX_FMT_ABGR32;
 	u32 w, h;
 
 	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
@@ -322,10 +338,10 @@ static int d213_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	*pix = (struct v4l2_pix_format) {
 		.width = w,
 		.height = h,
-		.pixelformat = V4L2_PIX_FMT_ABGR32,
+		.pixelformat = fmt,
 		.field = V4L2_FIELD_NONE,
-		.bytesperline = w * 4,
-		.sizeimage = w * h * 4,
+		.bytesperline = w * d213_bpp(fmt),
+		.sizeimage = w * h * d213_bpp(fmt),
 		.colorspace = V4L2_COLORSPACE_SRGB,
 	};
 	return 0;
@@ -336,8 +352,10 @@ static int d213_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	struct d213_ctx *ctx = container_of(file_to_v4l2_fh(file), struct d213_ctx, fh);
 
 	if (V4L2_TYPE_IS_CAPTURE(f->type)) {
+		f->fmt.pix.pixelformat = ctx->dst_fmt;
 		d213_capture_size(ctx, ctx->half, &f->fmt.pix.width, &f->fmt.pix.height);
 	} else {
+		f->fmt.pix.pixelformat = ctx->src_fmt;
 		f->fmt.pix.width = ctx->width;
 		f->fmt.pix.height = ctx->height;
 	}
@@ -355,11 +373,13 @@ static int d213_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
 		if (vb2_is_busy(v4l2_m2m_get_dst_vq(m2m)))
 			return -EBUSY;
+		ctx->src_fmt = f->fmt.pix.pixelformat;
 		ctx->width = f->fmt.pix.width;
 		ctx->height = f->fmt.pix.height;
 		ctx->half = false;
 	} else {
-		ctx->half = f->fmt.pix.sizeimage < d213_size(ctx, V4L2_BUF_TYPE_VIDEO_OUTPUT);
+		ctx->dst_fmt = f->fmt.pix.pixelformat;
+		ctx->half = f->fmt.pix.width * f->fmt.pix.height < ctx->width * ctx->height;
 	}
 	return 0;
 }
@@ -407,6 +427,8 @@ static int d213_open(struct file *file)
 	if (!ctx)
 		return -ENOMEM;
 	ctx->ge = ge;
+	ctx->src_fmt = V4L2_PIX_FMT_ABGR32;
+	ctx->dst_fmt = V4L2_PIX_FMT_ABGR32;
 	ctx->width = 640;
 	ctx->height = 480;
 	INIT_WORK(&ctx->work, d213_work);
