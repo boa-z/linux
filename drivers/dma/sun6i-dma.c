@@ -71,6 +71,10 @@
 #define DMA_CHAN_ENABLE_STOP		0
 
 #define DMA_CHAN_PAUSE		0x04
+#define D21X_CHAN_PAUSE		BIT(0)
+#define D21X_CHAN_MODE		0x28
+#define D21X_SRC_HANDSHAKE	BIT(2)
+#define D21X_DST_HANDSHAKE	BIT(3)
 #define DMA_CHAN_PAUSE_PAUSE		BIT(1)
 #define DMA_CHAN_PAUSE_RESUME		0
 
@@ -158,6 +162,7 @@ struct sun6i_dma_config {
 	u32 src_high_addr_mask;
 	u32 dst_high_addr_mask;
 	bool has_mbus_clk;
+	bool has_handshake;
 	u32 irq_stride;
 	u32 irq_en_offset;
 	u32 irq_stat_offset;
@@ -512,8 +517,24 @@ static int sun6i_dma_start_desc(struct sun6i_vchan *vchan)
 	irq_val |= vchan->irq_type << (irq_offset * DMA_IRQ_CHAN_WIDTH);
 	sun6i_write_irq_en(sdev, irq_reg, irq_val);
 
+	if (sdev->cfg->has_handshake) {
+		u32 cfg = pchan->desc->v_lli->cfg;
+		u32 mode = 0;
+
+		/* D21x needs a request line for each fixed FIFO endpoint. */
+		if (cfg & DMA_CHAN_CFG_SRC_MODE_H6(1))
+			mode |= D21X_SRC_HANDSHAKE;
+		if (cfg & DMA_CHAN_CFG_DST_MODE_H6(1))
+			mode |= D21X_DST_HANDSHAKE;
+		writel(DMA_CHAN_ENABLE_STOP, pchan->base + DMA_CHAN_ENABLE);
+		writel(mode, pchan->base + D21X_CHAN_MODE);
+	}
+
 	writel(pchan->desc->p_lli, pchan->base + DMA_CHAN_LLI_ADDR);
 	writel(DMA_CHAN_ENABLE_START, pchan->base + DMA_CHAN_ENABLE);
+	/* Firmware can leave a disabled channel paused across handoff. */
+	if (sdev->cfg->has_handshake)
+		writel(DMA_CHAN_PAUSE_RESUME, pchan->base + DMA_CHAN_PAUSE);
 
 	sun6i_dma_dump_com_regs(sdev);
 	sun6i_dma_dump_chan_regs(sdev, pchan);
@@ -936,7 +957,7 @@ static int sun6i_dma_pause(struct dma_chan *chan)
 	dev_dbg(dmaengine_chan_dev(chan), "vchan %p: pause\n", &vchan->vc);
 
 	if (pchan) {
-		writel(DMA_CHAN_PAUSE_PAUSE,
+		writel(sdev->cfg->has_handshake ? D21X_CHAN_PAUSE : DMA_CHAN_PAUSE_PAUSE,
 		       pchan->base + DMA_CHAN_PAUSE);
 	} else {
 		spin_lock(&sdev->lock);
@@ -1371,7 +1392,26 @@ static struct sun6i_dma_config sun8i_v3s_dma_cfg = {
 	SUN6I_DMA_IRQ_A31_COMMON_CFG
 };
 
+static struct sun6i_dma_config d21x_dma_cfg = {
+	.nr_max_channels = 8,
+	.nr_max_requests = 63,
+	.has_handshake = true,
+	.set_burst_length = sun6i_set_burst_length_h3,
+	.set_drq = sun6i_set_drq_h6,
+	.set_mode = sun6i_set_mode_h6,
+	.src_burst_lengths = BIT(1) | BIT(4) | BIT(8) | BIT(16),
+	.dst_burst_lengths = BIT(1) | BIT(4) | BIT(8) | BIT(16),
+	.src_addr_widths = BIT(DMA_SLAVE_BUSWIDTH_1_BYTE) |
+			   BIT(DMA_SLAVE_BUSWIDTH_2_BYTES) |
+			   BIT(DMA_SLAVE_BUSWIDTH_4_BYTES),
+	.dst_addr_widths = BIT(DMA_SLAVE_BUSWIDTH_1_BYTE) |
+			   BIT(DMA_SLAVE_BUSWIDTH_2_BYTES) |
+			   BIT(DMA_SLAVE_BUSWIDTH_4_BYTES),
+	SUN6I_DMA_IRQ_A31_COMMON_CFG
+};
+
 static const struct of_device_id sun6i_dma_match[] = {
+	{ .compatible = "artinchip,d21x-dma", .data = &d21x_dma_cfg },
 	{ .compatible = "allwinner,sun6i-a31-dma", .data = &sun6i_a31_dma_cfg },
 	{ .compatible = "allwinner,sun8i-a23-dma", .data = &sun8i_a23_dma_cfg },
 	{ .compatible = "allwinner,sun8i-a83t-dma", .data = &sun8i_a83t_dma_cfg },
@@ -1534,6 +1574,12 @@ static int sun6i_dma_probe(struct platform_device *pdev)
 			dev_err(&pdev->dev, "Couldn't enable mbus clock\n");
 			goto err_clk_disable;
 		}
+	}
+
+	if (sdc->cfg->has_handshake) {
+		/* The bootloader may leave pending completions on channel 1. */
+		sun6i_write_irq_en(sdc, 0, 0);
+		sun6i_write_irq_stat(sdc, 0, ~0U);
 	}
 
 	ret = devm_request_irq(&pdev->dev, sdc->irq, sun6i_dma_interrupt, 0,
