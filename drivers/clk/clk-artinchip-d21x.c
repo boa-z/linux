@@ -11,6 +11,11 @@
 
 #define PLL_INT1	0x004
 #define PLL_FRA0	0x020
+#define PLL_FRA1	0x024
+#define FRA1_CFG	0x064
+#define FRA1_SDM	0x084
+#define CODEC_CLK	0x830
+#define AUDIO_DIV	23
 #define PLL_FRA2	0x028
 #define FRA2_CFG	0x068
 #define FRA2_SDM	0x088
@@ -50,6 +55,8 @@ static const u16 d21x_regs[] = {
 	[D213_ADCIM] = 0x9a0,
 	[D213_GPAI] = 0x9a4,
 	[D213_GE] = 0x8c4,
+	[D213_I2S0] = 0x820,
+	[D213_I2S1] = 0x824,
 };
 
 struct d21x_cmu {
@@ -355,6 +362,132 @@ static struct clk_hw *d21x_out2(struct device *dev, struct d21x_cmu *cmu,
 						 reg, 16, 0, &cmu->lock);
 }
 
+/* Both ports share FRA1 with the on-chip codec. Keep a running sibling's
+ * sample clock stable and never switch the PLL during clock registration.
+ */
+struct d21x_audio {
+	struct clk_hw hw;
+	struct d21x_cmu *cmu;
+	void __iomem *reg;
+	void __iomem *other;
+};
+
+static unsigned long d21x_audio_parent(struct d21x_audio *clk, unsigned long parent)
+{
+	struct d21x_pll pll = {
+		.gen = clk->cmu->base + PLL_FRA1,
+		.frac = clk->cmu->base + FRA1_CFG,
+	};
+
+	return d21x_pll_recalc_rate(&pll.hw, parent);
+}
+
+static unsigned long d21x_audio_rate(struct clk_hw *hw, unsigned long parent)
+{
+	struct d21x_audio *clk = container_of(hw, struct d21x_audio, hw);
+
+	return d21x_audio_parent(clk, parent) / (FIELD_GET(GENMASK(4, 0), readl(clk->reg)) + 1);
+}
+
+static bool d21x_audio_busy(struct d21x_audio *clk)
+{
+	u32 mask = RESET_N | BIT(8);
+
+	return (readl(clk->other) & mask) == mask ||
+	       (readl(clk->cmu->base + CODEC_CLK) & mask) == mask;
+}
+
+static int d21x_audio_determine(struct clk_hw *hw, struct clk_rate_request *req)
+{
+	struct d21x_audio *clk = container_of(hw, struct d21x_audio, hw);
+	unsigned long parent = req->best_parent_rate;
+
+	if (parent != 24000000 || (req->rate != 24576000 && req->rate != 22579200))
+		return -EINVAL;
+	if (d21x_audio_parent(clk, parent) / AUDIO_DIV != req->rate &&
+	    d21x_audio_busy(clk))
+		return -EBUSY;
+	return 0;
+}
+
+static int d21x_audio_set(struct clk_hw *hw, unsigned long rate, unsigned long parent)
+{
+	struct d21x_audio *clk = container_of(hw, struct d21x_audio, hw);
+	void __iomem *base = clk->cmu->base;
+	u32 old = readl(base + PLL_FRA1);
+	u32 cfg = readl(base + FRA1_CFG);
+	u32 sdm = readl(base + FRA1_SDM);
+	unsigned long flags, target = rate * AUDIO_DIV;
+	u32 gen, val, frac;
+	int ret;
+
+	if (parent != 24000000 || (rate != 24576000 && rate != 22579200))
+		return -EINVAL;
+	if (d21x_audio_parent(clk, parent) / AUDIO_DIV != rate) {
+		if (d21x_audio_busy(clk))
+			return -EBUSY;
+
+		/* P = M = 2 keeps the VCO between 1038 and 1131 MHz. Round
+		 * the fractional field up so the module rate truncates exactly.
+		 */
+		frac = DIV_ROUND_UP_ULL((target * 4 % parent) * (u64)PLL_FRAC, parent);
+		gen = old & ~(PLL_OUT | PLL_N | PLL_M | PLL_P | PLL_LOCK);
+		gen |= BIT(31) | PLL_SYS | PLL_EN | PLL_M_ENABLE | PLL_P |
+		       FIELD_PREP(PLL_N, target * 4 / parent - 1) | FIELD_PREP(PLL_M, 1);
+		writel(old & ~PLL_OUT, base + PLL_FRA1);
+		writel(PLL_FRAC_ENABLE | frac, base + FRA1_CFG);
+		writel(BIT(31) | BIT(30), base + FRA1_SDM);
+		writel(gen, base + PLL_FRA1);
+		ret = readl_poll_timeout(base + PLL_FRA1, val, val & PLL_LOCK, 5, 10000);
+		if (ret) {
+			writel(cfg, base + FRA1_CFG);
+			writel(sdm, base + FRA1_SDM);
+			writel(old, base + PLL_FRA1);
+			return ret;
+		}
+		writel(gen | PLL_OUT, base + PLL_FRA1);
+	}
+	spin_lock_irqsave(&clk->cmu->lock, flags);
+	val = readl(clk->reg);
+	writel((val & ~GENMASK(4, 0)) | (AUDIO_DIV - 1), clk->reg);
+	spin_unlock_irqrestore(&clk->cmu->lock, flags);
+	return 0;
+}
+
+static const struct clk_ops d21x_audio_ops = {
+	.recalc_rate = d21x_audio_rate,
+	.determine_rate = d21x_audio_determine,
+	.set_rate = d21x_audio_set,
+};
+
+static struct clk_hw *d21x_i2s(struct device *dev, struct d21x_cmu *cmu, unsigned int id)
+{
+	const struct clk_parent_data osc = { .index = 0 };
+	bool second = id == D213_I2S1;
+	struct clk_init_data init = {
+		.name = second ? "i2s1-div" : "i2s0-div",
+		.ops = &d21x_audio_ops,
+		.flags = CLK_GET_RATE_NOCACHE,
+		.parent_data = &osc,
+		.num_parents = 1,
+	};
+	struct d21x_audio *clk;
+	int ret;
+
+	clk = devm_kzalloc(dev, sizeof(*clk), GFP_KERNEL);
+	if (!clk)
+		return ERR_PTR(-ENOMEM);
+	clk->cmu = cmu;
+	clk->reg = cmu->base + d21x_regs[id];
+	clk->other = cmu->base + d21x_regs[second ? D213_I2S0 : D213_I2S1];
+	clk->hw.init = &init;
+	ret = devm_clk_hw_register(dev, &clk->hw);
+	if (ret)
+		return ERR_PTR(ret);
+	return devm_clk_hw_register_gate_parent_hw(dev, second ? "i2s1" : "i2s0", &clk->hw,
+			CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE, clk->reg, 8, 0, &cmu->lock);
+}
+
 static int d21x_cmu_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -367,7 +500,7 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	int ret;
 
 	cmu = devm_kzalloc(dev, sizeof(*cmu), GFP_KERNEL);
-	data = devm_kzalloc(dev, struct_size(data, hws, D213_GE + 1), GFP_KERNEL);
+	data = devm_kzalloc(dev, struct_size(data, hws, D213_I2S1_APB + 1), GFP_KERNEL);
 	if (!cmu || !data)
 		return -ENOMEM;
 	spin_lock_init(&cmu->lock);
@@ -388,7 +521,17 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	if (IS_ERR(ahb))
 		return PTR_ERR(ahb);
 
-	data->num = D213_GE + 1;
+	data->num = D213_I2S1_APB + 1;
+	data->hws[D213_I2S0] = d21x_i2s(dev, cmu, D213_I2S0);
+	data->hws[D213_I2S1] = d21x_i2s(dev, cmu, D213_I2S1);
+	data->hws[D213_I2S0_APB] =
+		devm_clk_hw_register_gate_parent_data(dev, "i2s0-apb", &osc, 0,
+						      cmu->base + d21x_regs[D213_I2S0],
+						      12, 0, &cmu->lock);
+	data->hws[D213_I2S1_APB] =
+		devm_clk_hw_register_gate_parent_data(dev, "i2s1-apb", &osc, 0,
+						      cmu->base + d21x_regs[D213_I2S1],
+						      12, 0, &cmu->lock);
 	/* D213 APB1 is wired directly to the 24 MHz oscillator. */
 	data->hws[D213_I2C3] = devm_clk_hw_register_gate_parent_data(dev, "i2c3", &osc, 0,
 			cmu->base + d21x_regs[D213_I2C3], 12, 0, &cmu->lock);
