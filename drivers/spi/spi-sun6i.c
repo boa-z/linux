@@ -94,6 +94,7 @@ struct sun6i_spi_cfg {
 	unsigned long		fifo_depth;
 	bool			has_clk_ctl;
 	bool			combined_clock;
+	bool			has_sample_mode;
 	bool			fifo_bursts;
 	u32			mode_bits;
 };
@@ -415,7 +416,9 @@ static int sun6i_spi_transfer_one(struct spi_controller *host,
 	} else {
 		clk_set_rate(sspi->mclk, tfr->speed_hz);
 		tfr->effective_speed_hz = clk_get_rate(sspi->mclk);
+	}
 
+	if (sspi->cfg->has_sample_mode) {
 		/*
 		 * Configure work mode.
 		 *
@@ -825,11 +828,13 @@ static const struct sun6i_spi_cfg sun8i_h3_spi_cfg = {
 };
 
 static const struct sun6i_spi_cfg sun50i_r329_spi_cfg = {
+	.has_sample_mode = true,
 	.fifo_depth	= SUN8I_FIFO_DEPTH,
 	.mode_bits	= SPI_RX_DUAL | SPI_TX_DUAL | SPI_RX_QUAD | SPI_TX_QUAD,
 };
 
 static const struct sun6i_spi_cfg d21x_spi_cfg = {
+	.has_sample_mode = true,
 	.fifo_depth	= SUN8I_FIFO_DEPTH,
 	.has_clk_ctl	= true,
 	.combined_clock	= true,
