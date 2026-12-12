@@ -24,4 +24,7 @@
 #define D213_CLK_OUT2	16
 #define D213_CAN0	17
 #define D213_CAN1	18
+#define D213_ADCIM	19
+#define D213_GPAI	20
+#define D213_GE		21
 #endif
