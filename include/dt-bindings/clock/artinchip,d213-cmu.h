@@ -18,4 +18,7 @@
 #define D213_LVDS	11
 #define D213_SCLK	12
 
+#define D213_VE		13
+#define D213_SYSCFG	14
+#define D213_GMAC0	15
 #endif
