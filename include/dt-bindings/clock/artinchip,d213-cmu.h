@@ -27,4 +27,8 @@
 #define D213_ADCIM	19
 #define D213_GPAI	20
 #define D213_GE		21
+#define D213_I2S0	22
+#define D213_I2S1	23
+#define D213_I2S0_APB	24
+#define D213_I2S1_APB	25
 #endif
