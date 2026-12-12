@@ -8,3 +8,12 @@ config VIDEO_ARTINCHIP_D213_VE
 	select VIDEOBUF2_DMA_CONTIG
 	help
 	  Memory-to-memory JPEG decoding on the ArtInChip D213 video engine.
+
+config VIDEO_ARTINCHIP_D213_GE
+	tristate "ArtInChip D213 graphics engine"
+	depends on V4L_MEM2MEM_DRIVERS && VIDEO_DEV && OF
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	select V4L2_MEM2MEM_DEV
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Memory-to-memory ARGB rotation on the ArtInChip D213 graphics engine.
