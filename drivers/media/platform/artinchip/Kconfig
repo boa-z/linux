@@ -23,7 +23,8 @@ config VIDEO_ARTINCHIP_D213_GE
 	help
 	  Enable the V4L2 memory-to-memory driver for the ArtInChip D213
 	  graphics engine. It rotates images with BGRA byte order using
-	  the standard V4L2 rotation control.
+	  the standard V4L2 rotation control. It can also halve both image
+	  dimensions before rotation.
 
 	  To build this driver as a module, choose M here. The module
 	  will be called d213-ge.

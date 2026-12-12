@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* ArtInChip D213 graphics engine, memory-to-memory rotation */
+/* ArtInChip D213 graphics engine, memory-to-memory rotation and scaling */
 #include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/completion.h>
@@ -25,6 +25,15 @@
 #define GE_OUT_SIZE	0x104
 #define GE_OUT_PITCH	0x108
 #define GE_OUT_ADDR	0x110
+#define GE_SCALE_CTRL	0x200
+#define GE_SCALE_IN	0x210
+#define GE_SCALE_OUT	0x214
+#define GE_SCALE_H_PHASE 0x218
+#define GE_SCALE_H_STEP	0x21c
+#define GE_SCALE_V_PHASE 0x220
+#define GE_SCALE_V_STEP	0x224
+#define GE_SCALE_ENABLE	BIT(0)
+#define GE_SCALE_UNIT	BIT(16)
 #define GE_DONE		BIT(0)
 #define GE_ERROR	BIT(1)
 #define GE_GO		BIT(0)
@@ -56,6 +65,7 @@ struct d213_ctx {
 	u32 height;
 	struct v4l2_ctrl_handler controls;
 	u32 rotation;
+	bool half;
 	u32 sequence;
 };
 
@@ -73,14 +83,57 @@ static irqreturn_t d213_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+static unsigned int d213_size(struct d213_ctx *ctx, unsigned int type)
+{
+	unsigned int pixels = ctx->width * ctx->height;
+
+	if (V4L2_TYPE_IS_CAPTURE(type) && ctx->half)
+		pixels /= 4;
+	return pixels * 4;
+}
+
+static void d213_capture_size(struct d213_ctx *ctx, bool half, u32 *w, u32 *h)
+{
+	*w = ctx->width;
+	*h = ctx->height;
+	if (ctx->rotation & 1)
+		swap(*w, *h);
+	if (half) {
+		*w /= 2;
+		*h /= 2;
+	}
+}
+
+static void d213_scale(struct d213_ctx *ctx)
+{
+	void __iomem *base = ctx->ge->base;
+
+	if (!ctx->half) {
+		writel(0, base + GE_SCALE_CTRL);
+		return;
+	}
+
+	/*
+	 * RGB uses scaler channel zero before rotation. A step of two
+	 * pixels starts half a pixel from the origin in 16.16 units.
+	 */
+	writel(ctx->height << 16 | ctx->width, base + GE_SCALE_IN);
+	writel((ctx->height / 2) << 16 | (ctx->width / 2), base + GE_SCALE_OUT);
+	writel(GE_SCALE_UNIT / 2, base + GE_SCALE_H_PHASE);
+	writel(GE_SCALE_UNIT * 2, base + GE_SCALE_H_STEP);
+	writel(GE_SCALE_UNIT / 2, base + GE_SCALE_V_PHASE);
+	writel(GE_SCALE_UNIT * 2, base + GE_SCALE_V_STEP);
+	writel(GE_SCALE_ENABLE, base + GE_SCALE_CTRL);
+}
+
 static int d213_rotate(struct d213_ctx *ctx, dma_addr_t input, dma_addr_t output)
 {
 	struct d213_ge *ge = ctx->ge;
 	void __iomem *base = ge->base;
-	u32 w = ctx->rotation & 1 ? ctx->height : ctx->width;
-	u32 h = ctx->rotation & 1 ? ctx->width : ctx->height;
+	u32 w, h;
 	int ret;
 
+	d213_capture_size(ctx, ctx->half, &w, &h);
 	ret = clk_prepare_enable(ge->clk);
 	if (ret)
 		return ret;
@@ -99,6 +152,7 @@ static int d213_rotate(struct d213_ctx *ctx, dma_addr_t input, dma_addr_t output
 	writel(h << 16 | w, base + GE_OUT_SIZE);
 	writel(w * 4, base + GE_OUT_PITCH);
 	writel(output, base + GE_OUT_ADDR);
+	d213_scale(ctx);
 
 	reinit_completion(&ge->done);
 	enable_irq(ge->irq);
@@ -133,7 +187,7 @@ static void d213_work(struct work_struct *work)
 	v4l2_m2m_buf_copy_metadata(src, dst);
 	src->sequence = ctx->sequence;
 	dst->sequence = ctx->sequence++;
-	vb2_set_plane_payload(&dst->vb2_buf, 0, ret ? 0 : ctx->width * ctx->height * 4);
+	vb2_set_plane_payload(&dst->vb2_buf, 0, ret ? 0 : d213_size(ctx, dst->vb2_buf.type));
 	v4l2_m2m_buf_done_and_job_finish(ge->m2m, m2m,
 					ret ? VB2_BUF_STATE_ERROR : VB2_BUF_STATE_DONE);
 }
@@ -148,11 +202,6 @@ static void d213_run(void *priv)
 static const struct v4l2_m2m_ops d213_m2m_ops = {
 	.device_run = d213_run,
 };
-
-static unsigned int d213_size(struct d213_ctx *ctx, unsigned int type)
-{
-	return ctx->width * ctx->height * 4;
-}
 
 static int d213_setup(struct vb2_queue *q, unsigned int *count, unsigned int *planes,
 		      unsigned int sizes[], struct device *alloc_devs[])
@@ -251,14 +300,19 @@ static int d213_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct d213_ctx *ctx = container_of(file_to_v4l2_fh(file), struct d213_ctx, fh);
 	struct v4l2_pix_format *pix = &f->fmt.pix;
-	bool src = V4L2_TYPE_IS_OUTPUT(f->type);
-	bool swap = !src && (ctx->rotation & 1);
-	u32 w = swap ? ctx->height : ctx->width;
-	u32 h = swap ? ctx->width : ctx->height;
+	u32 w, h;
 
-	if (src) {
+	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
 		w = clamp(pix->width, 16U, 2048U);
 		h = clamp(pix->height, 16U, 2048U);
+	} else {
+		d213_capture_size(ctx, false, &w, &h);
+		/* Keep at least 16 pixels on both axes and never crop odd edges. */
+		if (w >= 32 && h >= 32 && !((w | h) & 1) &&
+		    pix->width == w / 2 && pix->height == h / 2) {
+			w /= 2;
+			h /= 2;
+		}
 	}
 	*pix = (struct v4l2_pix_format) {
 		.width = w,
@@ -276,8 +330,12 @@ static int d213_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct d213_ctx *ctx = container_of(file_to_v4l2_fh(file), struct d213_ctx, fh);
 
-	f->fmt.pix.width = ctx->width;
-	f->fmt.pix.height = ctx->height;
+	if (V4L2_TYPE_IS_CAPTURE(f->type)) {
+		d213_capture_size(ctx, ctx->half, &f->fmt.pix.width, &f->fmt.pix.height);
+	} else {
+		f->fmt.pix.width = ctx->width;
+		f->fmt.pix.height = ctx->height;
+	}
 	return d213_try_fmt(file, priv, f);
 }
 
@@ -294,6 +352,9 @@ static int d213_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 			return -EBUSY;
 		ctx->width = f->fmt.pix.width;
 		ctx->height = f->fmt.pix.height;
+		ctx->half = false;
+	} else {
+		ctx->half = f->fmt.pix.sizeimage < d213_size(ctx, V4L2_BUF_TYPE_VIDEO_OUTPUT);
 	}
 	return 0;
 }
