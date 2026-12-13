@@ -352,6 +352,39 @@
 			status = "disabled";
 		};
 
+		i2c0: i2c@19220000 {
+			compatible = "artinchip,d213-i2c";
+			reg = <0 0x19220000 0 0x400>;
+			interrupts-extended = <&plic 84 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_I2C0>;
+			resets = <&cmu D213_I2C0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c1: i2c@19221000 {
+			compatible = "artinchip,d213-i2c";
+			reg = <0 0x19221000 0 0x400>;
+			interrupts-extended = <&plic 85 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_I2C1>;
+			resets = <&cmu D213_I2C1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c2: i2c@19222000 {
+			compatible = "artinchip,d213-i2c";
+			reg = <0 0x19222000 0 0x400>;
+			interrupts-extended = <&plic 86 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_I2C2>;
+			resets = <&cmu D213_I2C2>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
 		i2c3: i2c@19223000 {
 			compatible = "artinchip,d213-i2c";
 			reg = <0 0x19223000 0 0x400>;
