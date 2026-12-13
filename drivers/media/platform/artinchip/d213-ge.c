@@ -5,6 +5,7 @@
 #include <linux/completion.h>
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
+#include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/reset.h>
@@ -60,7 +61,6 @@ struct d213_ge {
 	struct mutex hw_lock;
 	struct completion done;
 	int irq;
-	u32 status;
 	bool removed;
 };
 
@@ -82,13 +82,12 @@ struct d213_ctx {
 static irqreturn_t d213_irq(int irq, void *data)
 {
 	struct d213_ge *ge = data;
-	u32 status = readl(ge->base + GE_STATUS) & (GE_DONE | GE_ERROR);
 
-	if (!status)
-		return IRQ_NONE;
+	/* Drop the level before PLIC completion, even on a stale notification.
+	 * Leave the status latched for the worker to check before reset.
+	 */
 	writel(0, ge->base + GE_CTRL);
-	writel(status, ge->base + GE_STATUS);
-	ge->status = status;
+	readl(ge->base + GE_CTRL);
 	complete(&ge->done);
 	return IRQ_HANDLED;
 }
@@ -190,7 +189,7 @@ static int d213_rotate(struct d213_ctx *ctx, dma_addr_t input, dma_addr_t output
 {
 	struct d213_ge *ge = ctx->ge;
 	void __iomem *base = ge->base;
-	u32 w, h;
+	u32 w, h, status;
 	int ret;
 
 	/* The engine can overwrite unread pixels on overlapping surfaces. */
@@ -226,15 +225,23 @@ static int d213_rotate(struct d213_ctx *ctx, dma_addr_t input, dma_addr_t output
 	d213_scale(ctx);
 
 	reinit_completion(&ge->done);
-	enable_irq(ge->irq);
 	writel(GE_DONE | GE_ERROR, base + GE_CTRL);
 	writel(GE_GO | GE_RESET_N, base + GE_START);
+	enable_irq(ge->irq);
 	if (!wait_for_completion_timeout(&ge->done, msecs_to_jiffies(1000)))
 		ret = -ETIMEDOUT;
-	else if (ge->status != GE_DONE)
-		ret = -EIO;
-	writel(0, base + GE_CTRL);
 	disable_irq(ge->irq);
+	writel(0, base + GE_CTRL);
+	status = readl(base + GE_STATUS);
+	if (!ret && !(status & (GE_DONE | GE_ERROR)))
+		ret = readl_poll_timeout(base + GE_STATUS, status,
+					 status & (GE_DONE | GE_ERROR), 50, 1000000);
+	if (!ret && (status & GE_ERROR))
+		ret = -EIO;
+	if (ret)
+		dev_err_ratelimited(ge->dev, "GE job failed: %d status=%#x\n", ret, status);
+	writel(status & (GE_DONE | GE_ERROR), base + GE_STATUS);
+	readl(base + GE_STATUS);
 	reset_control_assert(ge->rst);
 disable_clk:
 	clk_disable_unprepare(ge->clk);
