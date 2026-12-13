@@ -51,4 +51,5 @@
 #define D213_SPI3	43
 #define D213_SDMC0	44
 #define D213_SDMC2	45
+#define D213_WDT	46
 #endif
