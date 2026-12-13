@@ -548,6 +548,7 @@ static const struct v4l2_ioctl_ops d213_ioctl_ops = {
 	.vidioc_s_fmt_vid_cap = d213_s_fmt,
 	.vidioc_s_fmt_vid_out = d213_s_fmt,
 	.vidioc_reqbufs = v4l2_m2m_ioctl_reqbufs,
+	.vidioc_expbuf = v4l2_m2m_ioctl_expbuf,
 	.vidioc_querybuf = v4l2_m2m_ioctl_querybuf,
 	.vidioc_qbuf = v4l2_m2m_ioctl_qbuf,
 	.vidioc_dqbuf = v4l2_m2m_ioctl_dqbuf,
