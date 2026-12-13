@@ -5,6 +5,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
 #include <linux/iopoll.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/reset.h>
@@ -68,6 +69,12 @@ struct d213_ve {
 	int irq;
 	atomic_t irq_armed;
 	bool removed;
+	/* JPEG jobs across all file handles, protected by hw_lock. */
+	u64 jobs;
+	u64 early_irqs;
+	u64 poll_total_us;
+	u64 poll_max_us;
+	u64 poll_timeouts;
 };
 
 struct d213_ctx {
@@ -288,6 +295,7 @@ static int d213_decode(struct d213_ctx *ctx, struct d213_header *hdr,
 	reinit_completion(&ve->done);
 	writel(1, base + VE_IRQ);
 	writel(1, base + JPG_START);
+	ve->jobs++;
 	atomic_set(&ve->irq_armed, 1);
 	enable_irq(ve->irq);
 	if (!wait_for_completion_timeout(&ve->done, msecs_to_jiffies(1000)))
@@ -295,14 +303,28 @@ static int d213_decode(struct d213_ctx *ctx, struct d213_header *hdr,
 	d213_mask_irq(ve);
 	synchronize_irq(ve->irq);
 
-	/* A pending level from the previous job can arrive before the new
-	 * status is valid. Never complete a frame on the IRQ alone.
+	/*
+	 * An IRQ can arrive before a JPEG cause is visible to the worker.
+	 * Never complete a frame on the IRQ alone. Poll before logging so a
+	 * slow serial console cannot hide the delay or skew the measurement.
 	 */
 	val = readl(base + JPG_STATUS);
 	if (!ret && !(val & JPG_ALL)) {
-		dev_warn_ratelimited(ve->dev, "JPEG IRQ before status: %#x\n", val);
+		ktime_t begin = ktime_get();
+		u32 initial = val;
+		u64 elapsed;
+
 		ret = readl_poll_timeout(base + JPG_STATUS, val, val & JPG_ALL,
 					 50, 1000000);
+		elapsed = ktime_us_delta(ktime_get(), begin);
+		ve->early_irqs++;
+		ve->poll_total_us += elapsed;
+		ve->poll_max_us = max(ve->poll_max_us, elapsed);
+		if (ret)
+			ve->poll_timeouts++;
+		dev_warn_ratelimited(ve->dev,
+				     "JPEG IRQ before status: %#x final=%#x poll_us=%llu early=%llu/%llu\n",
+				     initial, val, elapsed, ve->early_irqs, ve->jobs);
 	}
 	if (!ret && (val & JPG_ALL) != JPG_DONE)
 		ret = -EIO;
@@ -537,7 +559,20 @@ static int d213_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	return 0;
 }
 
+static int d213_log_status(struct file *file, void *priv)
+{
+	struct d213_ve *ve = video_drvdata(file);
+
+	guard(mutex)(&ve->hw_lock);
+	v4l2_info(&ve->v4l2, "JPEG jobs=%llu early_irqs=%llu poll_timeouts=%llu\n",
+		  ve->jobs, ve->early_irqs, ve->poll_timeouts);
+	v4l2_info(&ve->v4l2, "JPEG poll_total_us=%llu poll_max_us=%llu\n",
+		  ve->poll_total_us, ve->poll_max_us);
+	return 0;
+}
+
 static const struct v4l2_ioctl_ops d213_ioctl_ops = {
+	.vidioc_log_status = d213_log_status,
 	.vidioc_querycap = d213_querycap,
 	.vidioc_enum_fmt_vid_cap = d213_enum_fmt,
 	.vidioc_enum_fmt_vid_out = d213_enum_fmt,
