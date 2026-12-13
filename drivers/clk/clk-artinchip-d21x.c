@@ -2,6 +2,7 @@
 /* ArtInChip D21x peripheral clocks and resets */
 #include <linux/bitfield.h>
 #include <linux/clk-provider.h>
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/math64.h>
@@ -20,6 +21,8 @@
 #define FRA2_CFG	0x068
 #define FRA2_SDM	0x088
 #define DISP_DIV	0x220
+#define PLL_REG_GATE	BIT(31)
+#define PLL_ICP		GENMASK(28, 24)
 #define PLL_EN		BIT(16)
 #define PLL_LOCK	BIT(17)
 #define PLL_SYS		BIT(18)
@@ -247,29 +250,34 @@ static int d21x_sclk_set(struct clk_hw *hw, unsigned long rate, unsigned long pa
 	u32 old = readl(base + PLL_FRA2);
 	u32 cfg = readl(base + FRA2_CFG);
 	u32 sdm = readl(base + FRA2_SDM);
-	u32 gen, val;
-	int ret;
+	u32 gen, val, div = readl(base + DISP_DIV);
 
 	if (rate != 364000000 || parent != 24000000)
 		return -EINVAL;
 	writel(old & ~PLL_OUT, base + PLL_FRA2);
 	writel(cfg & ~PLL_FRAC_ENABLE, base + FRA2_CFG);
 	writel(sdm & ~BIT(31), base + FRA2_SDM);
-	gen = old & ~(PLL_OUT | PLL_N | PLL_M | PLL_P | PLL_LOCK);
-	gen |= PLL_SYS | PLL_EN | PLL_M_ENABLE | FIELD_PREP(PLL_N, 90) |
-	       FIELD_PREP(PLL_M, 2) | PLL_P;
+	/* A NAND boot need not have powered the video PLL in firmware. */
+	gen = old & ~(PLL_ICP | PLL_OUT | PLL_N | PLL_M | PLL_P | PLL_LOCK);
+	gen |= PLL_REG_GATE | FIELD_PREP(PLL_ICP, 8) | PLL_SYS | PLL_EN |
+	       PLL_M_ENABLE | FIELD_PREP(PLL_N, 90) | FIELD_PREP(PLL_M, 2) | PLL_P;
 	writel(gen, base + PLL_FRA2);
-	ret = readl_poll_timeout(base + PLL_FRA2, val, val & PLL_LOCK, 5, 10000);
-	if (ret) {
-		writel(cfg, base + FRA2_CFG);
-		writel(sdm, base + FRA2_SDM);
-		writel(old, base + PLL_FRA2);
-		return ret;
-	}
-	val = readl(base + DISP_DIV);
-	writel(val & ~GENMASK(2, 0), base + DISP_DIV);
+	/* D213 uses a settling interval before switching away from bypass. */
+	readl(base + PLL_FRA2);
+	usleep_range(200, 250);
+	writel(div & ~GENMASK(2, 0), base + DISP_DIV);
 	writel(gen | PLL_OUT, base + PLL_FRA2);
-	return 0;
+	val = readl(base + PLL_FRA2);
+	if (d21x_sclk_rate(hw, parent) == rate && (val & PLL_EN) && (val & PLL_SYS))
+		return 0;
+
+	pr_err("D213 FRA2 programming failed: %#x -> %#x\n", old, val);
+	writel(gen & ~PLL_OUT, base + PLL_FRA2);
+	writel(div, base + DISP_DIV);
+	writel(cfg, base + FRA2_CFG);
+	writel(sdm, base + FRA2_SDM);
+	writel(old, base + PLL_FRA2);
+	return -EIO;
 }
 
 static const struct clk_ops d21x_sclk_ops = {
