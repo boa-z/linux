@@ -3,6 +3,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
@@ -83,6 +84,7 @@ struct aic_de {
 	struct drm_encoder encoder;
 	void __iomem *base;
 	struct clk *pix;
+	struct reset_control *rst;
 	int irq;
 	u32 frame_irqs;
 	bool running;
@@ -363,6 +365,7 @@ static const struct drm_encoder_helper_funcs de_encoder_helpers = {
 static void de_crtc_disable(struct drm_crtc *crtc, struct drm_atomic_commit *state)
 {
 	struct aic_de *de = to_de(crtc->dev);
+	int ret;
 
 	if (!de->running)
 		return;
@@ -370,7 +373,21 @@ static void de_crtc_disable(struct drm_crtc *crtc, struct drm_atomic_commit *sta
 	writel(0, de->base + DE_TIMING_CTRL);
 	drm_crtc_vblank_off(crtc);
 	writel(0, de->base + DE_IRQ_ENABLE);
+	readl(de->base + DE_IRQ_ENABLE);
 	synchronize_irq(de->irq);
+
+	/*
+	 * Stopping the timing generator alone leaves fetch state behind.
+	 * Reset while both clocks are live, before the next atomic commit
+	 * stages its primary plane. Page flips never pass through here.
+	 */
+	ret = reset_control_assert(de->rst);
+	if (!ret) {
+		usleep_range(2, 5);
+		ret = reset_control_deassert(de->rst);
+	}
+	if (ret)
+		drm_err(&de->drm, "cannot reset scanout: %d\n", ret);
 	clk_disable_unprepare(de->pix);
 	de->running = false;
 }
@@ -486,7 +503,6 @@ static const struct drm_driver de_driver = {
 static int de_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct reset_control *rst;
 	struct drm_bridge *bridge;
 	struct clk *core;
 	struct aic_de *de;
@@ -519,9 +535,9 @@ static int de_probe(struct platform_device *pdev)
 	ret = clk_set_rate(core, 200000000);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot set core clock rate\n");
-	rst = devm_reset_control_get_exclusive_deasserted(dev, NULL);
-	if (IS_ERR(rst))
-		return dev_err_probe(dev, PTR_ERR(rst), "cannot release reset\n");
+	de->rst = devm_reset_control_get_exclusive_deasserted(dev, NULL);
+	if (IS_ERR(de->rst))
+		return dev_err_probe(dev, PTR_ERR(de->rst), "cannot release reset\n");
 
 	writel(0, de->base + DE_IRQ_ENABLE);
 	writel(0, de->base + DE_TIMING_CTRL);
