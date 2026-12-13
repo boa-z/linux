@@ -34,4 +34,6 @@
 #define D213_DVP	26
 #define D213_PWM	27
 #define D213_CPU	28
+#define D213_SID	29
+#define D213_TSEN	30
 #endif
