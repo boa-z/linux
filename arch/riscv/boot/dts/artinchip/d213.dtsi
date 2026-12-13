@@ -201,6 +201,97 @@
 			status = "disabled";
 		};
 
+		uart1: serial@18711000 {
+			compatible = "ns16550a";
+			reg = <0 0x18711000 0 0x400>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clocks = <&cmu D213_UART1>;
+			assigned-clocks = <&cmu D213_UART1>;
+			assigned-clock-rates = <48000000>;
+			resets = <&cmu D213_UART1>;
+			interrupts-extended = <&plic 77 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		uart2: serial@18712000 {
+			compatible = "ns16550a";
+			reg = <0 0x18712000 0 0x400>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clocks = <&cmu D213_UART2>;
+			assigned-clocks = <&cmu D213_UART2>;
+			assigned-clock-rates = <48000000>;
+			resets = <&cmu D213_UART2>;
+			interrupts-extended = <&plic 78 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		uart3: serial@18713000 {
+			compatible = "ns16550a";
+			reg = <0 0x18713000 0 0x400>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clocks = <&cmu D213_UART3>;
+			assigned-clocks = <&cmu D213_UART3>;
+			assigned-clock-rates = <48000000>;
+			resets = <&cmu D213_UART3>;
+			interrupts-extended = <&plic 79 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		uart4: serial@18714000 {
+			compatible = "ns16550a";
+			reg = <0 0x18714000 0 0x400>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clocks = <&cmu D213_UART4>;
+			assigned-clocks = <&cmu D213_UART4>;
+			assigned-clock-rates = <48000000>;
+			resets = <&cmu D213_UART4>;
+			interrupts-extended = <&plic 80 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		uart5: serial@18715000 {
+			compatible = "ns16550a";
+			reg = <0 0x18715000 0 0x400>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clocks = <&cmu D213_UART5>;
+			assigned-clocks = <&cmu D213_UART5>;
+			assigned-clock-rates = <48000000>;
+			resets = <&cmu D213_UART5>;
+			interrupts-extended = <&plic 81 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		uart6: serial@18716000 {
+			compatible = "ns16550a";
+			reg = <0 0x18716000 0 0x400>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clocks = <&cmu D213_UART6>;
+			assigned-clocks = <&cmu D213_UART6>;
+			assigned-clock-rates = <48000000>;
+			resets = <&cmu D213_UART6>;
+			interrupts-extended = <&plic 82 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		uart7: serial@18717000 {
+			compatible = "ns16550a";
+			reg = <0 0x18717000 0 0x400>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clocks = <&cmu D213_UART7>;
+			assigned-clocks = <&cmu D213_UART7>;
+			assigned-clock-rates = <48000000>;
+			resets = <&cmu D213_UART7>;
+			interrupts-extended = <&plic 83 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
 		ge: video-processor@18b00000 {
 			compatible = "artinchip,d213-ge";
 			reg = <0 0x18b00000 0 0x1000>;
