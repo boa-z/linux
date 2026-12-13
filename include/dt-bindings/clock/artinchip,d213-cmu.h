@@ -36,4 +36,19 @@
 #define D213_CPU	28
 #define D213_SID	29
 #define D213_TSEN	30
+#define D213_UART1	31
+#define D213_UART2	32
+#define D213_UART3	33
+#define D213_UART4	34
+#define D213_UART5	35
+#define D213_UART6	36
+#define D213_UART7	37
+#define D213_I2C0	38
+#define D213_I2C1	39
+#define D213_I2C2	40
+#define D213_SPI1	41
+#define D213_SPI2	42
+#define D213_SPI3	43
+#define D213_SDMC0	44
+#define D213_SDMC2	45
 #endif
