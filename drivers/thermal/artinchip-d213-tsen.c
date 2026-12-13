@@ -12,8 +12,7 @@
 #define TSEN_CTRL		0x000
 #define TSEN_ENABLE		BIT(0)
 #define TSEN_ACQUIRE		GENMASK(15, 8)
-#define TSEN_SENSOR(n)		BIT(16 + (n))
-#define TSEN_CHANNEL(n)		BIT(20 + (n))
+#define TSEN_CHANNEL(n)		BIT(16 + (n))
 #define TSEN_IRQ		0x004
 #define TSEN_CH(n)		(0x100 + 0x20 * (n))
 #define CH_CONFIG		0x00
@@ -34,6 +33,7 @@ struct d213_sensor {
 };
 
 struct d213_tsen {
+	struct device *dev;
 	void __iomem *base;
 	struct mutex lock; /* Both channels use the same acquisition control. */
 	int reference_mc;
@@ -98,25 +98,34 @@ static int d213_tsen_get_temp(struct thermal_zone_device *zone, int *temp)
 	struct d213_tsen *tsen = sensor->tsen;
 	unsigned int id = sensor->id;
 	void __iomem *ch = tsen->base + TSEN_CH(id);
+	u32 ctrl = TSEN_ENABLE | TSEN_ACQUIRE;
 	int code, ret;
 	u32 status;
 
 	guard(mutex)(&tsen->lock);
+	/* Arm the single-shot request with the module on and the channel off. */
+	writel(ctrl, tsen->base + TSEN_CTRL);
 	writel(CH_READY | CH_OVERRUN, ch + CH_STATUS);
 	writel(CH_AVERAGE_8, ch + CH_FILTER);
+	writel(CH_ACQUIRE, ch + CH_CONFIG);
 	writel(CH_ACQUIRE | CH_SINGLE, ch + CH_CONFIG);
-	writel(TSEN_ENABLE | TSEN_ACQUIRE | TSEN_SENSOR(id) | TSEN_CHANNEL(id),
-	       tsen->base + TSEN_CTRL);
+	writel(ctrl | TSEN_CHANNEL(id), tsen->base + TSEN_CTRL);
 	ret = readl_poll_timeout(ch + CH_STATUS, status, status & (CH_READY | CH_OVERRUN),
 				 20, 100000);
-	if (!ret) {
+	if (ret) {
+		dev_err_ratelimited(tsen->dev,
+				    "channel %u timed out: ctrl=%#x cfg=%#x status=%#x\n",
+				    id, readl(tsen->base + TSEN_CTRL),
+				    readl(ch + CH_CONFIG), status);
+	} else {
 		code = readl(ch + CH_DATA) & TSEN_CODE_MAX;
 		if ((status & CH_OVERRUN) || !code || code == TSEN_CODE_MAX)
 			ret = -EIO;
 	}
-	writel(0, tsen->base + TSEN_CTRL);
+	writel(ctrl, tsen->base + TSEN_CTRL);
 	writel(0, ch + CH_CONFIG);
 	writel(CH_READY | CH_OVERRUN, ch + CH_STATUS);
+	writel(0, tsen->base + TSEN_CTRL);
 	if (ret)
 		return ret;
 
@@ -140,6 +149,7 @@ static int d213_tsen_probe(struct platform_device *pdev)
 	tsen = devm_kzalloc(dev, sizeof(*tsen), GFP_KERNEL);
 	if (!tsen)
 		return -ENOMEM;
+	tsen->dev = dev;
 	mutex_init(&tsen->lock);
 	ret = d213_tsen_calibrate(dev, tsen);
 	if (ret)
