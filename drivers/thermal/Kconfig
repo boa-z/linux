@@ -346,6 +346,18 @@ config AIROHA_THERMAL
 	  Enable this to plug the Airoha thermal sensor driver into the Linux
 	  thermal framework.
 
+config ARTINCHIP_D213_THERMAL
+	tristate "ArtInChip D213 thermal sensors"
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	depends on HAS_IOMEM && THERMAL_OF && NVMEM && RESET_CONTROLLER
+	help
+	  Read the CPU and analog temperature sensors on the ArtInChip
+	  D213 using single conversions and factory calibration from SID.
+	  Each sensor needs a thermal zone in the device tree. The driver
+	  skips channels without a usable calibration code.
+
+	  If built as a module, it will be called artinchip-d213-tsen.
+
 config SPEAR_THERMAL
 	tristate "SPEAr thermal sensor driver"
 	depends on PLAT_SPEAR || COMPILE_TEST
