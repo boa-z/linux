@@ -62,11 +62,14 @@ patternProperties:
         type: boolean
       bias-pull-down:
         type: boolean
+      output-impedance-ohms:
+        enum: [23, 26, 30, 36, 45, 60, 90, 180]
       bias-disable: true
     oneOf:
       - required: [function, groups]
         properties:
           pins: false
+          output-impedance-ohms: false
           bias-pull-up: false
           bias-pull-down: false
           bias-disable: false
@@ -133,6 +136,11 @@ patternProperties:
           - required: [bias-pull-up]
           - required: [bias-pull-down]
           - required: [bias-disable]
+          - required: [output-impedance-ohms]
+            properties:
+              bias-pull-up: false
+              bias-pull-down: false
+              bias-disable: false
 
 required:
   - compatible
