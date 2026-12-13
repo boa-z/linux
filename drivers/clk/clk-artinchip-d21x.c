@@ -9,6 +9,7 @@
 #include <linux/reset-controller.h>
 #include <dt-bindings/clock/artinchip,d213-cmu.h>
 
+#define PLL_INT0	0x000
 #define PLL_INT1	0x004
 #define PLL_FRA0	0x020
 #define PLL_FRA1	0x024
@@ -25,6 +26,7 @@
 #define FRA0_CFG	0x060
 #define AHB0		0x110
 #define APB0		0x120
+#define CPU_CLK		0x200
 #define PLL_OUT		BIT(20)
 #define PLL_M_ENABLE	BIT(19)
 #define PLL_N		GENMASK(15, 8)
@@ -171,14 +173,14 @@ static struct clk_hw *d21x_pll(struct device *dev, const char *name,
 	return &pll->hw;
 }
 
-static struct clk_hw *d21x_bus(struct device *dev, struct clk_hw *int1,
+static struct clk_hw *d21x_sys(struct device *dev, struct clk_hw *pll,
 			       void __iomem *reg, const char *div, const char *name)
 {
 	struct clk_parent_data parents[2] = { { .index = 0 }, {} };
 	struct clk_hw *hw;
 
 	/* Only the PLL path goes through the five-bit divider. */
-	hw = devm_clk_hw_register_divider_parent_hw(dev, div, int1, CLK_GET_RATE_NOCACHE,
+	hw = devm_clk_hw_register_divider_parent_hw(dev, div, pll, CLK_GET_RATE_NOCACHE,
 						    reg, 0, 5, CLK_DIVIDER_READ_ONLY, NULL);
 	if (IS_ERR(hw))
 		return hw;
@@ -515,14 +517,14 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	const struct clk_parent_data osc = { .index = 0 };
 	const struct clk_parent_data losc = { .index = 1 };
-	struct clk_hw *int1, *fra0, *apb, *ahb, *sclk, *bus;
+	struct clk_hw *int0, *int1, *fra0, *apb, *ahb, *sclk, *bus;
 	struct clk_hw_onecell_data *data;
 	struct d21x_cmu *cmu;
 	unsigned int i;
 	int ret;
 
 	cmu = devm_kzalloc(dev, sizeof(*cmu), GFP_KERNEL);
-	data = devm_kzalloc(dev, struct_size(data, hws, D213_PWM + 1), GFP_KERNEL);
+	data = devm_kzalloc(dev, struct_size(data, hws, D213_CPU + 1), GFP_KERNEL);
 	if (!cmu || !data)
 		return -ENOMEM;
 	spin_lock_init(&cmu->lock);
@@ -530,20 +532,24 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 	if (IS_ERR(cmu->base))
 		return PTR_ERR(cmu->base);
 
+	int0 = d21x_pll(dev, "pll-int0", cmu->base + PLL_INT0, NULL);
+	if (IS_ERR(int0))
+		return PTR_ERR(int0);
 	int1 = d21x_pll(dev, "pll-int1", cmu->base + PLL_INT1, NULL);
 	if (IS_ERR(int1))
 		return PTR_ERR(int1);
 	fra0 = d21x_pll(dev, "pll-fra0", cmu->base + PLL_FRA0, cmu->base + FRA0_CFG);
 	if (IS_ERR(fra0))
 		return PTR_ERR(fra0);
-	apb = d21x_bus(dev, int1, cmu->base + APB0, "apb0-div", "apb0");
+	apb = d21x_sys(dev, int1, cmu->base + APB0, "apb0-div", "apb0");
 	if (IS_ERR(apb))
 		return PTR_ERR(apb);
-	ahb = d21x_bus(dev, int1, cmu->base + AHB0, "ahb0-div", "ahb0");
+	ahb = d21x_sys(dev, int1, cmu->base + AHB0, "ahb0-div", "ahb0");
 	if (IS_ERR(ahb))
 		return PTR_ERR(ahb);
 
-	data->num = D213_PWM + 1;
+	data->num = D213_CPU + 1;
+	data->hws[D213_CPU] = d21x_sys(dev, int0, cmu->base + CPU_CLK, "cpu-div", "cpu");
 	data->hws[D213_I2S0] = d21x_i2s(dev, cmu, D213_I2S0);
 	data->hws[D213_I2S1] = d21x_i2s(dev, cmu, D213_I2S1);
 	data->hws[D213_I2S0_APB] =
@@ -608,7 +614,7 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 
 	cmu->rc.ops = &d21x_reset_ops;
 	cmu->rc.of_node = dev->of_node;
-	cmu->rc.nr_resets = data->num;
+	cmu->rc.nr_resets = ARRAY_SIZE(d21x_regs);
 	ret = devm_reset_controller_register(dev, &cmu->rc);
 	if (ret)
 		return ret;
