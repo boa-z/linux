@@ -21,10 +21,12 @@
 #define GE_SRC_SIZE	0x014
 #define GE_SRC_PITCH	0x018
 #define GE_SRC_ADDR	0x020
+#define GE_SRC_UV_ADDR	0x024
 #define GE_OUT_CTRL	0x100
 #define GE_OUT_SIZE	0x104
 #define GE_OUT_PITCH	0x108
 #define GE_OUT_ADDR	0x110
+#define GE_SRC_CSC	0x140
 #define GE_SCALE_CTRL	0x200
 #define GE_SCALE_IN	0x210
 #define GE_SCALE_OUT	0x214
@@ -32,6 +34,7 @@
 #define GE_SCALE_H_STEP	0x21c
 #define GE_SCALE_V_PHASE 0x220
 #define GE_SCALE_V_STEP	0x224
+#define GE_SCALE_BANK	0x020
 #define GE_SCALE_ENABLE	BIT(0)
 #define GE_SCALE_UNIT	BIT(16)
 #define GE_DONE		BIT(0)
@@ -39,8 +42,10 @@
 #define GE_GO		BIT(0)
 #define GE_RESET_N	BIT(2)
 #define GE_SRC_ENABLE	BIT(0)
+#define GE_SRC_CSC_EN	BIT(1)
 #define GE_FORMAT	GENMASK(14, 8)
 #define GE_RGB565	0x0e
+#define GE_NV12		0x21
 #define GE_ROTATION	GENMASK(5, 4)
 
 struct d213_ge {
@@ -69,7 +74,8 @@ struct d213_ctx {
 	u32 height;
 	struct v4l2_ctrl_handler controls;
 	u32 rotation;
-	bool half;
+	u32 scaled_width;
+	u32 scaled_height;
 	u32 sequence;
 };
 
@@ -87,56 +93,96 @@ static irqreturn_t d213_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-static unsigned int d213_bpp(u32 fmt)
+static unsigned int d213_pitch(u32 width, u32 fmt)
 {
-	return fmt == V4L2_PIX_FMT_RGB565 ? 2 : 4;
+	if (fmt == V4L2_PIX_FMT_NV12)
+		return width;
+	return width * (fmt == V4L2_PIX_FMT_RGB565 ? 2 : 4);
+}
+
+static unsigned int d213_image_size(u32 width, u32 height, u32 fmt)
+{
+	u32 size = d213_pitch(width, fmt) * height;
+
+	return fmt == V4L2_PIX_FMT_NV12 ? size + size / 2 : size;
 }
 
 static u32 d213_format(u32 fmt)
 {
+	if (fmt == V4L2_PIX_FMT_NV12)
+		return FIELD_PREP(GE_FORMAT, GE_NV12) | GE_SRC_CSC_EN;
 	return FIELD_PREP(GE_FORMAT, fmt == V4L2_PIX_FMT_RGB565 ? GE_RGB565 : 0);
 }
 
 static unsigned int d213_size(struct d213_ctx *ctx, unsigned int type)
 {
-	unsigned int pixels = ctx->width * ctx->height;
-
-	if (V4L2_TYPE_IS_CAPTURE(type) && ctx->half)
-		pixels /= 4;
-	return pixels * d213_bpp(V4L2_TYPE_IS_CAPTURE(type) ? ctx->dst_fmt : ctx->src_fmt);
+	if (V4L2_TYPE_IS_CAPTURE(type))
+		return d213_image_size(ctx->scaled_width, ctx->scaled_height, ctx->dst_fmt);
+	return d213_image_size(ctx->width, ctx->height, ctx->src_fmt);
 }
 
-static void d213_capture_size(struct d213_ctx *ctx, bool half, u32 *w, u32 *h)
+static void d213_capture_size(struct d213_ctx *ctx, u32 *w, u32 *h)
 {
-	*w = ctx->width;
-	*h = ctx->height;
+	*w = ctx->scaled_width;
+	*h = ctx->scaled_height;
 	if (ctx->rotation & 1)
 		swap(*w, *h);
-	if (half) {
-		*w /= 2;
-		*h /= 2;
+}
+
+static void d213_jpeg_csc(void __iomem *base)
+{
+	/* Full-range BT.601. Gains use 10 fractional bits and offsets use
+	 * four, so subtracting 128 from Cb and Cr costs twice each gain.
+	 */
+	static const s16 matrix[] = {
+		1024,    0, 1436, -2872,
+		1024, -352, -731,  2166,
+		1024, 1815,    0, -3630,
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(matrix); i++) {
+		u32 mask = i % 4 == 3 ? GENMASK(13, 0) : GENMASK(12, 0);
+
+		writel(matrix[i] & mask, base + GE_SRC_CSC + i * 4);
 	}
+}
+
+static u32 d213_phase(u32 step)
+{
+	return step >= GE_SCALE_UNIT ? (step - GE_SCALE_UNIT) / 2 : step / 2;
 }
 
 static void d213_scale(struct d213_ctx *ctx)
 {
 	void __iomem *base = ctx->ge->base;
+	bool nv12 = ctx->src_fmt == V4L2_PIX_FMT_NV12;
+	u32 w = ctx->scaled_width, h = ctx->scaled_height;
+	u32 dx, dy, x, y, i;
 
-	if (!ctx->half) {
+	if (!nv12 && w == ctx->width && h == ctx->height) {
 		writel(0, base + GE_SCALE_CTRL);
 		return;
 	}
 
-	/*
-	 * RGB uses scaler channel zero before rotation. A step of two
-	 * pixels starts half a pixel from the origin in 16.16 units.
+	/* Scaling precedes rotation. NV12 always needs the second channel
+	 * to interpolate the half-resolution chroma onto the RGB grid.
+	 * Round luma parameters down to even 16.16 units before halving.
 	 */
-	writel(ctx->height << 16 | ctx->width, base + GE_SCALE_IN);
-	writel((ctx->height / 2) << 16 | (ctx->width / 2), base + GE_SCALE_OUT);
-	writel(GE_SCALE_UNIT / 2, base + GE_SCALE_H_PHASE);
-	writel(GE_SCALE_UNIT * 2, base + GE_SCALE_H_STEP);
-	writel(GE_SCALE_UNIT / 2, base + GE_SCALE_V_PHASE);
-	writel(GE_SCALE_UNIT * 2, base + GE_SCALE_V_STEP);
+	dx = (ctx->width * GE_SCALE_UNIT / w) & ~1U;
+	dy = (ctx->height * GE_SCALE_UNIT / h) & ~1U;
+	x = d213_phase(dx) & ~1U;
+	y = d213_phase(dy) & ~1U;
+	for (i = 0; i < (nv12 ? 2 : 1); i++) {
+		void __iomem *bank = base + i * GE_SCALE_BANK;
+
+		writel((ctx->height >> i) << 16 | (ctx->width >> i), bank + GE_SCALE_IN);
+		writel(h << 16 | w, bank + GE_SCALE_OUT);
+		writel(x >> i, bank + GE_SCALE_H_PHASE);
+		writel(dx >> i, bank + GE_SCALE_H_STEP);
+		writel(y >> i, bank + GE_SCALE_V_PHASE);
+		writel(dy >> i, bank + GE_SCALE_V_STEP);
+	}
 	writel(GE_SCALE_ENABLE, base + GE_SCALE_CTRL);
 }
 
@@ -152,7 +198,7 @@ static int d213_rotate(struct d213_ctx *ctx, dma_addr_t input, dma_addr_t output
 	    output < (u64)input + d213_size(ctx, V4L2_BUF_TYPE_VIDEO_OUTPUT))
 		return -EINVAL;
 
-	d213_capture_size(ctx, ctx->half, &w, &h);
+	d213_capture_size(ctx, &w, &h);
 	ret = clk_prepare_enable(ge->clk);
 	if (ret)
 		return ret;
@@ -165,11 +211,17 @@ static int d213_rotate(struct d213_ctx *ctx, dma_addr_t input, dma_addr_t output
 	writel(GE_SRC_ENABLE | FIELD_PREP(GE_ROTATION, ctx->rotation) |
 	       d213_format(ctx->src_fmt), base + GE_SRC_CTRL);
 	writel(ctx->height << 16 | ctx->width, base + GE_SRC_SIZE);
-	writel(ctx->width * d213_bpp(ctx->src_fmt), base + GE_SRC_PITCH);
+	if (ctx->src_fmt == V4L2_PIX_FMT_NV12) {
+		writel(ctx->width << 16 | ctx->width, base + GE_SRC_PITCH);
+		writel(input + ctx->width * ctx->height, base + GE_SRC_UV_ADDR);
+		d213_jpeg_csc(base);
+	} else {
+		writel(d213_pitch(ctx->width, ctx->src_fmt), base + GE_SRC_PITCH);
+	}
 	writel(input, base + GE_SRC_ADDR);
 	writel(d213_format(ctx->dst_fmt), base + GE_OUT_CTRL);
 	writel(h << 16 | w, base + GE_OUT_SIZE);
-	writel(w * d213_bpp(ctx->dst_fmt), base + GE_OUT_PITCH);
+	writel(d213_pitch(w, ctx->dst_fmt), base + GE_OUT_PITCH);
 	writel(output, base + GE_OUT_ADDR);
 	d213_scale(ctx);
 
@@ -309,6 +361,10 @@ static int d213_querycap(struct file *file, void *priv, struct v4l2_capability *
 
 static int d213_enum_fmt(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 {
+	if (f->index == 2 && V4L2_TYPE_IS_OUTPUT(f->type)) {
+		f->pixelformat = V4L2_PIX_FMT_NV12;
+		return 0;
+	}
 	if (f->index > 1)
 		return -EINVAL;
 	f->pixelformat = f->index ? V4L2_PIX_FMT_RGB565 : V4L2_PIX_FMT_ABGR32;
@@ -326,11 +382,22 @@ static int d213_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
 		w = clamp(pix->width, 16U, 2048U);
 		h = clamp(pix->height, 16U, 2048U);
+		if (pix->pixelformat == V4L2_PIX_FMT_NV12) {
+			fmt = V4L2_PIX_FMT_NV12;
+			w &= ~1U;
+			h &= ~1U;
+		}
 	} else {
-		d213_capture_size(ctx, false, &w, &h);
+		w = ctx->width;
+		h = ctx->height;
+		if (ctx->rotation & 1)
+			swap(w, h);
 		/* Keep at least 16 pixels on both axes and never crop odd edges. */
-		if (w >= 32 && h >= 32 && !((w | h) & 1) &&
-		    pix->width == w / 2 && pix->height == h / 2) {
+		if (ctx->src_fmt == V4L2_PIX_FMT_NV12) {
+			w = clamp(pix->width, max(16U, w / 2), min(2048U, w * 2));
+			h = clamp(pix->height, max(16U, h / 2), min(2048U, h * 2));
+		} else if (w >= 32 && h >= 32 && !((w | h) & 1) &&
+			   pix->width == w / 2 && pix->height == h / 2) {
 			w /= 2;
 			h /= 2;
 		}
@@ -340,10 +407,15 @@ static int d213_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 		.height = h,
 		.pixelformat = fmt,
 		.field = V4L2_FIELD_NONE,
-		.bytesperline = w * d213_bpp(fmt),
-		.sizeimage = w * h * d213_bpp(fmt),
+		.bytesperline = d213_pitch(w, fmt),
+		.sizeimage = d213_image_size(w, h, fmt),
 		.colorspace = V4L2_COLORSPACE_SRGB,
 	};
+	if (fmt == V4L2_PIX_FMT_NV12) {
+		pix->colorspace = V4L2_COLORSPACE_JPEG;
+		pix->ycbcr_enc = V4L2_YCBCR_ENC_601;
+		pix->quantization = V4L2_QUANTIZATION_FULL_RANGE;
+	}
 	return 0;
 }
 
@@ -353,7 +425,7 @@ static int d213_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
 
 	if (V4L2_TYPE_IS_CAPTURE(f->type)) {
 		f->fmt.pix.pixelformat = ctx->dst_fmt;
-		d213_capture_size(ctx, ctx->half, &f->fmt.pix.width, &f->fmt.pix.height);
+		d213_capture_size(ctx, &f->fmt.pix.width, &f->fmt.pix.height);
 	} else {
 		f->fmt.pix.pixelformat = ctx->src_fmt;
 		f->fmt.pix.width = ctx->width;
@@ -376,10 +448,14 @@ static int d213_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 		ctx->src_fmt = f->fmt.pix.pixelformat;
 		ctx->width = f->fmt.pix.width;
 		ctx->height = f->fmt.pix.height;
-		ctx->half = false;
+		ctx->scaled_width = ctx->width;
+		ctx->scaled_height = ctx->height;
 	} else {
 		ctx->dst_fmt = f->fmt.pix.pixelformat;
-		ctx->half = f->fmt.pix.width * f->fmt.pix.height < ctx->width * ctx->height;
+		ctx->scaled_width = f->fmt.pix.width;
+		ctx->scaled_height = f->fmt.pix.height;
+		if (ctx->rotation & 1)
+			swap(ctx->scaled_width, ctx->scaled_height);
 	}
 	return 0;
 }
@@ -431,6 +507,8 @@ static int d213_open(struct file *file)
 	ctx->dst_fmt = V4L2_PIX_FMT_ABGR32;
 	ctx->width = 640;
 	ctx->height = 480;
+	ctx->scaled_width = ctx->width;
+	ctx->scaled_height = ctx->height;
 	INIT_WORK(&ctx->work, d213_work);
 	v4l2_fh_init(&ctx->fh, &ge->video);
 	ctx->fh.m2m_ctx = v4l2_m2m_ctx_init(ge->m2m, ctx, d213_queues);
