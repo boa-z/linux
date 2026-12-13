@@ -307,11 +307,25 @@ static int aic_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 	i2c->received = 0;
 	writel(AIC_IRQS | AIC_TX_EMPTY, i2c->base + AIC_MASK);
 	if (!wait_for_completion_timeout(&i2c->done, adap->timeout)) {
-		/* Stop the handler before releasing the caller's buffers. */
+		/* A terminal IRQ can race the timeout. Quiesce the handler before
+		 * checking its result or sampling the cause of a pending abort.
+		 */
 		disable_irq(i2c->irq);
 		writel(0, i2c->base + AIC_MASK);
+		val = readl(i2c->base + AIC_RAW);
+		if (try_wait_for_completion(&i2c->done)) {
+			ret = i2c->error;
+		} else if (val & AIC_TX_ABORT) {
+			ret = aic_i2c_abort_error(i2c);
+		} else {
+			dev_warn_ratelimited(&adap->dev,
+				"timeout addr=%#x irq=%#x status=%#x tx=%u rx=%u\n",
+				msgs[0].addr, val, readl(i2c->base + AIC_STATUS),
+				readl(i2c->base + AIC_TX_LEVEL),
+				readl(i2c->base + AIC_RX_LEVEL));
+			ret = -ETIMEDOUT;
+		}
 		enable_irq(i2c->irq);
-		ret = -ETIMEDOUT;
 	} else {
 		ret = i2c->error;
 	}
