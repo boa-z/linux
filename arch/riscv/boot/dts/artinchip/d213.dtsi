@@ -15,6 +15,7 @@
 			device_type = "cpu";
 			compatible = "thead,c906", "riscv";
 			reg = <0>;
+			clocks = <&cmu D213_CPU>;
 			status = "okay";
 			mmu-type = "riscv,sv39";
 			riscv,isa = "rv64imafdc_zicsr_zifencei";
@@ -218,6 +219,40 @@
 			status = "disabled";
 		};
 
+		sid: efuse@19010000 {
+			compatible = "artinchip,d213-sid";
+			reg = <0 0x19010000 0 0x300>;
+			clocks = <&cmu D213_SID>;
+			resets = <&cmu D213_SID>;
+			status = "disabled";
+
+			nvmem-layout {
+				compatible = "fixed-layout";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				cp_version: cp-version@1c {
+					reg = <0x1c 4>;
+					bits = <20 6>;
+				};
+
+				temperature: temperature@24 {
+					reg = <0x24 4>;
+					bits = <16 4>;
+				};
+
+				ldo_trim: ldo-trim@28 {
+					reg = <0x28 4>;
+					bits = <0 8>;
+				};
+
+				adc_codes: adc-codes@2c {
+					reg = <0x2c 4>;
+					bits = <0 24>;
+				};
+			};
+		};
+
 		rtc: rtc@19030000 {
 			compatible = "artinchip,d213-rtc";
 			reg = <0 0x19030000 0 0x1000>;
@@ -262,6 +297,20 @@
 			clocks = <&cmu D213_PWM>;
 			resets = <&cmu D213_PWM>;
 			#pwm-cells = <3>;
+			status = "disabled";
+		};
+
+		tsen: thermal-sensor@19253000 {
+			compatible = "artinchip,d213-tsen";
+			reg = <0 0x19253000 0 0x1000>;
+			interrupts-extended = <&plic 94 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_TSEN>, <&cmu D213_ADCIM>;
+			clock-names = "bus", "adc";
+			resets = <&cmu D213_TSEN>, <&cmu D213_ADCIM>;
+			reset-names = "bus", "adc";
+			nvmem-cells = <&cp_version>, <&temperature>, <&ldo_trim>, <&adc_codes>;
+			nvmem-cell-names = "cp-version", "temperature", "ldo-trim", "adc-codes";
+			#thermal-sensor-cells = <1>;
 			status = "disabled";
 		};
 
