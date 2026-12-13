@@ -13,8 +13,10 @@
 #include <drm/clients/drm_client_setup.h>
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
+#include <drm/drm_blend.h>
 #include <drm/drm_bridge.h>
 #include <drm/drm_bridge_connector.h>
+#include <drm/drm_color_mgmt.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_dumb_buffers.h>
 #include <drm/drm_fb_dma_helper.h>
@@ -31,6 +33,13 @@
 
 #define DE_UPDATE		0x008
 #define DE_VIDEO_CTRL		0x020
+#define  VIDEO_ENABLE		BIT(0)
+#define  VIDEO_FORMAT		GENMASK(14, 8)
+#define  VIDEO_NV12		0x21
+#define DE_VIDEO_SIZE		0x024
+#define DE_VIDEO_STRIDE		0x030
+#define DE_VIDEO_ADDR(n)	(0x040 + 4 * (n))
+#define DE_VIDEO_CSC(n)		(0x070 + 4 * (n))
 #define DE_UI_CTRL		0x0a0
 #define  UI_ENABLE		BIT(0)
 #define  UI_FORMAT		GENMASK(14, 8)
@@ -45,6 +54,15 @@
 #define DE_BG_COLOR		0x100
 #define DE_OUTPUT_SIZE		0x104
 #define DE_UI_OFFSET		0x10c
+#define DE_VIDEO_OFFSET		0x114
+#define DE_SCALER_CTRL		0x120
+#define  SCALER_ENABLE		BIT(0)
+#define DE_SCALE_INPUT(n)	(0x130 + 0x20 * (n))
+#define DE_SCALE_OUTPUT(n)	(0x134 + 0x20 * (n))
+#define DE_SCALE_HPHASE(n)	(0x138 + 0x20 * (n))
+#define DE_SCALE_HRATIO(n)	(0x13c + 0x20 * (n))
+#define DE_SCALE_VPHASE(n)	(0x140 + 0x20 * (n))
+#define DE_SCALE_VRATIO(n)	(0x144 + 0x20 * (n))
 #define DE_WB_CTRL		0x170
 #define  DE_SOFT_RESET_EN	BIT(16)
 #define DE_TIMING_CTRL		0x1d0
@@ -62,6 +80,7 @@
 #define  DE_HSYNC_HIGH		BIT(0)
 #define  DE_VSYNC_HIGH		BIT(1)
 #define DE_TIMING_DEBUG		0x1f4
+#define DE_VIDEO_QOS(n)		(0x880 + 4 * (n))
 #define DE_UI_QOS		0x88c
 #define  DE_GREEN		GENMASK(31, 28)
 #define  DE_HIGH		GENMASK(25, 16)
@@ -80,6 +99,7 @@
 struct aic_de {
 	struct drm_device drm;
 	struct drm_plane primary;
+	struct drm_plane video;
 	struct drm_crtc crtc;
 	struct drm_encoder encoder;
 	void __iomem *base;
@@ -105,7 +125,7 @@ static int de_plane_check(struct drm_plane *plane, struct drm_atomic_commit *sta
 	struct drm_plane_state *ps = drm_atomic_get_new_plane_state(state, plane);
 	struct drm_framebuffer *fb = ps->fb;
 	struct drm_crtc_state *cs;
-	u64 addr, size;
+	unsigned int i;
 	int ret;
 
 	if (!ps->crtc)
@@ -123,17 +143,98 @@ static int de_plane_check(struct drm_plane *plane, struct drm_atomic_commit *sta
 
 	if ((ps->src_x | ps->src_y | ps->src_w | ps->src_h) & 0xffff)
 		return -EINVAL;
-	if (!IS_ALIGNED(fb->pitches[0], DE_PITCH_ALIGN) || fb->pitches[0] > 0x7fff)
+	if (fb->format->is_yuv &&
+	    !IS_ALIGNED(((ps->src_x | ps->src_y) >> 16) | ps->crtc_w | ps->crtc_h, 2))
 		return -EINVAL;
 
-	/* GEM DMA requires a contiguous mapping even for PRIME imports. */
-	addr = drm_fb_dma_get_gem_addr(fb, ps, 0);
-	size = (u64)(ps->crtc_h - 1) * fb->pitches[0] + ps->crtc_w * fb->format->cpp[0];
-	if (!IS_ALIGNED(addr, fb->format->cpp[0]) || addr + size - 1 > U32_MAX)
-		return -EINVAL;
+	/* GEM DMA requires a contiguous mapping for each imported plane. */
+	for (i = 0; i < fb->format->num_planes; i++) {
+		u32 width = drm_format_info_plane_width(fb->format, ps->crtc_w, i);
+		u32 height = drm_format_info_plane_height(fb->format, ps->crtc_h, i);
+		u32 align = fb->format->is_yuv ? DE_PITCH_ALIGN : fb->format->cpp[i];
+		u32 max_pitch = fb->format->is_yuv ? 0x1fff : 0x7fff;
+		u64 addr = drm_fb_dma_get_gem_addr(fb, ps, i);
+		u64 size = (u64)(height - 1) * fb->pitches[i] + width * fb->format->cpp[i];
+
+		if (!IS_ALIGNED(fb->pitches[i], DE_PITCH_ALIGN) || fb->pitches[i] > max_pitch)
+			return -EINVAL;
+		if (!IS_ALIGNED(addr, align) || addr + size - 1 > U32_MAX)
+			return -EINVAL;
+	}
 
 	return 0;
 }
+
+static void de_video_csc(struct aic_de *de, enum drm_color_range range)
+{
+	/* BT.601 coefficients in Q10. Each row has a signed Q4 bias. */
+	static const s16 limited[3][3] = {
+		{ 1192,    0, 1634 },
+		{ 1192, -401, -833 },
+		{ 1192, 2066,    0 },
+	};
+	static const s16 full[3][3] = {
+		{ 1024,    0, 1436 },
+		{ 1024, -352, -731 },
+		{ 1024, 1815,    0 },
+	};
+	bool full_range = range == DRM_COLOR_YCBCR_FULL_RANGE;
+	unsigned int i, j;
+
+	for (i = 0; i < 3; i++) {
+		const s16 *row = full_range ? full[i] : limited[i];
+		int bias = -128 * (row[1] + row[2]);
+
+		if (!full_range)
+			bias -= 16 * row[0];
+		for (j = 0; j < 3; j++)
+			writel(row[j] & 0x1fff, de->base + DE_VIDEO_CSC(4 * i + j));
+		writel((bias / 64) & 0x3fff, de->base + DE_VIDEO_CSC(4 * i + 3));
+	}
+}
+
+static void de_video_update(struct drm_plane *plane, struct drm_atomic_commit *state)
+{
+	struct drm_plane_state *ps = drm_atomic_get_new_plane_state(state, plane);
+	struct aic_de *de = to_de(plane->dev);
+	struct drm_framebuffer *fb = ps->fb;
+	unsigned int i;
+
+	if (!ps->crtc || !ps->visible) {
+		writel(0, de->base + DE_VIDEO_CTRL);
+		writel(0, de->base + DE_SCALER_CTRL);
+		return;
+	}
+
+	writel(de_pair(ps->crtc_w, ps->crtc_h), de->base + DE_VIDEO_SIZE);
+	writel(de_pair(fb->pitches[0], fb->pitches[1]), de->base + DE_VIDEO_STRIDE);
+	writel(0, de->base + DE_VIDEO_OFFSET);
+	de_video_csc(de, ps->color_range);
+
+	/* Even at 1:1 the scaler expands interleaved UV to luma resolution. */
+	for (i = 0; i < 2; i++) {
+		u32 ratio = i ? 0x8000 : 0x10000;
+		u32 phase = i ? 0x4000 : 0;
+
+		writel(drm_fb_dma_get_gem_addr(fb, ps, i), de->base + DE_VIDEO_ADDR(i));
+		writel(de_pair(ps->crtc_w >> i, ps->crtc_h >> i), de->base + DE_SCALE_INPUT(i));
+		writel(de_pair(ps->crtc_w, ps->crtc_h), de->base + DE_SCALE_OUTPUT(i));
+		writel(phase, de->base + DE_SCALE_HPHASE(i));
+		writel(ratio, de->base + DE_SCALE_HRATIO(i));
+		writel(phase, de->base + DE_SCALE_VPHASE(i));
+		writel(ratio, de->base + DE_SCALE_VRATIO(i));
+		writel(FIELD_PREP(DE_GREEN, 10) | FIELD_PREP(DE_HIGH, 64) |
+		       FIELD_PREP(DE_RED, 10) | FIELD_PREP(DE_LOW, 32), de->base + DE_VIDEO_QOS(i));
+	}
+	writel(SCALER_ENABLE, de->base + DE_SCALER_CTRL);
+	writel(FIELD_PREP(VIDEO_FORMAT, VIDEO_NV12) | VIDEO_ENABLE, de->base + DE_VIDEO_CTRL);
+}
+
+static const struct drm_plane_helper_funcs de_video_helpers = {
+	.prepare_fb = drm_gem_plane_helper_prepare_fb,
+	.atomic_check = de_plane_check,
+	.atomic_update = de_video_update,
+};
 
 static void de_plane_update(struct drm_plane *plane, struct drm_atomic_commit *state)
 {
@@ -246,7 +347,8 @@ static int de_crtc_check(struct drm_crtc *crtc, struct drm_atomic_commit *state)
 	if (de_mode_valid(crtc, &cs->adjusted_mode) != MODE_OK)
 		return -EINVAL;
 
-	return drm_atomic_helper_check_crtc_primary_plane(cs);
+	/* Removing the last video FB leaves the black background active. */
+	return 0;
 }
 
 static void de_crtc_begin(struct drm_crtc *crtc, struct drm_atomic_commit *state)
@@ -335,7 +437,6 @@ static void de_crtc_enable(struct drm_crtc *crtc, struct drm_atomic_commit *stat
 	fetch |= FIELD_PREP(DE_OUTSTANDING, 31) | DE_URGENT_EN |
 		 FIELD_PREP(DE_URGENT_THRESHOLD, 64);
 	writel(fetch, de->base + DE_READ_CTRL);
-	writel(0, de->base + DE_VIDEO_CTRL);
 	writel(0, de->base + DE_BG_COLOR);
 	writel(size, de->base + DE_OUTPUT_SIZE);
 	writel(size, de->base + DE_UI_SIZE);
@@ -423,6 +524,10 @@ static const u32 de_formats[] = {
 	DRM_FORMAT_RGB565,
 };
 
+static const u32 de_video_formats[] = {
+	DRM_FORMAT_NV12,
+};
+
 static const u64 de_modifiers[] = {
 	DRM_FORMAT_MOD_LINEAR,
 	DRM_FORMAT_MOD_INVALID,
@@ -449,6 +554,26 @@ static int de_modeset_init(struct aic_de *de, struct drm_bridge *bridge)
 	if (ret)
 		return ret;
 	drm_plane_helper_add(&de->primary, &de_plane_helpers);
+	ret = drm_plane_create_zpos_immutable_property(&de->primary, 1);
+	if (ret)
+		return ret;
+
+	ret = drm_universal_plane_init(drm, &de->video, BIT(0), &de_plane_funcs,
+				       de_video_formats, ARRAY_SIZE(de_video_formats), de_modifiers,
+				       DRM_PLANE_TYPE_OVERLAY, NULL);
+	if (ret)
+		return ret;
+	drm_plane_helper_add(&de->video, &de_video_helpers);
+	ret = drm_plane_create_zpos_immutable_property(&de->video, 0);
+	if (ret)
+		return ret;
+	ret = drm_plane_create_color_properties(&de->video, BIT(DRM_COLOR_YCBCR_BT601),
+						BIT(DRM_COLOR_YCBCR_LIMITED_RANGE) |
+						BIT(DRM_COLOR_YCBCR_FULL_RANGE),
+						DRM_COLOR_YCBCR_BT601,
+						DRM_COLOR_YCBCR_LIMITED_RANGE);
+	if (ret)
+		return ret;
 
 	ret = drm_crtc_init_with_planes(drm, &de->crtc, &de->primary, NULL, &de_crtc_funcs, NULL);
 	if (ret)
@@ -542,6 +667,9 @@ static int de_probe(struct platform_device *pdev)
 	writel(0, de->base + DE_IRQ_ENABLE);
 	writel(0, de->base + DE_TIMING_CTRL);
 	writel(0, de->base + DE_UPDATE);
+	writel(0, de->base + DE_VIDEO_CTRL);
+	writel(0, de->base + DE_UI_CTRL);
+	writel(0, de->base + DE_SCALER_CTRL);
 	ret = de_modeset_init(de, bridge);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot initialise display pipeline\n");
