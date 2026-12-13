@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* ArtInChip D21x SD host, read-only PIO bring-up */
+/* ArtInChip D21x SD host */
 #include <linux/clk.h>
 #include <linux/interrupt.h>
 #include <linux/iopoll.h>
@@ -20,6 +20,7 @@
 #define INIT_CLOCKS	BIT(15)
 #define STOP_ABORT	BIT(14)
 #define WAIT_DATA	BIT(13)
+#define DATA_WRITE	BIT(10)
 #define DATA_EXPECTED	BIT(9)
 #define CHECK_CRC	BIT(8)
 #define LONG_RESP	BIT(7)
@@ -28,6 +29,7 @@
 #define TIMEOUT_REG	0x20
 #define STATUS		0x2c
 #define DATA_BUSY	BIT(9)
+#define FIFO_FULL	BIT(3)
 #define FIFO_EMPTY	BIT(2)
 #define CONTROL		0x30
 #define HOST_RESET	BIT(0)
@@ -125,16 +127,19 @@ static int d21x_reset(struct d21x_sd *sd, u32 mask)
 	return 0;
 }
 
-static int d21x_read(struct d21x_sd *sd, struct mmc_data *data)
+static int d21x_pio(struct d21x_sd *sd, struct mmc_data *data)
 {
+	bool write = data->flags & MMC_DATA_WRITE;
+	u32 unavailable = write ? FIFO_FULL : FIFO_EMPTY;
 	unsigned int len = data->blksz * data->blocks;
 	unsigned int words = DIV_ROUND_UP(len, sizeof(u32));
 	unsigned long deadline = jiffies + msecs_to_jiffies(1000);
 	unsigned int i = 0;
 	u32 status;
 
-	/* DATA_DONE can precede the last FIFO read. Check errors even when
-	 * the FIFO stays empty, e.g. when the card is pulled mid-transfer.
+	/*
+	 * DATA_DONE can precede the last FIFO read, but never the last
+	 * write. Check errors even if the card is pulled mid-transfer.
 	 */
 	for (;;) {
 		status = readl(sd->base + RAW);
@@ -144,16 +149,24 @@ static int d21x_read(struct d21x_sd *sd, struct mmc_data *data)
 			return -EIO;
 		if (status & DATA_ERRORS)
 			return -EILSEQ;
-		if (i == words && (status & DATA_DONE))
-			break;
+		if (status & DATA_DONE) {
+			if (i == words)
+				break;
+			if (write)
+				return -EIO;
+		}
 		if (time_after_eq(jiffies, deadline))
 			return -ETIMEDOUT;
-		if (i < words && !(readl(sd->base + STATUS) & FIFO_EMPTY))
-			sd->buf[i++] = readl(sd->base + FIFO);
-		else
+		if (i == words || (readl(sd->base + STATUS) & unavailable)) {
 			cpu_relax();
+			continue;
+		}
+		if (write)
+			writel(sd->buf[i++], sd->base + FIFO);
+		else
+			sd->buf[i++] = readl(sd->base + FIFO);
 	}
-	if (sg_copy_from_buffer(data->sg, data->sg_len, sd->buf, len) != len)
+	if (!write && sg_copy_from_buffer(data->sg, data->sg_len, sd->buf, len) != len)
 		return -EIO;
 	data->bytes_xfered = len;
 	return 0;
@@ -167,8 +180,11 @@ static int d21x_command(struct d21x_sd *sd, struct mmc_command *cmd)
 
 	if (cmd->opcode == MMC_STOP_TRANSMISSION || cmd->opcode == MMC_GO_IDLE_STATE)
 		value |= STOP_ABORT;
-	else if (cmd->data)
+	else if (cmd->data) {
 		value |= WAIT_DATA | DATA_EXPECTED;
+		if (cmd->data->flags & MMC_DATA_WRITE)
+			value |= DATA_WRITE;
+	}
 	if (cmd->opcode == MMC_GO_IDLE_STATE)
 		value |= INIT_CLOCKS;
 	if (cmd->flags & MMC_RSP_PRESENT)
@@ -210,6 +226,13 @@ static int d21x_command(struct d21x_sd *sd, struct mmc_command *cmd)
 	return 0;
 }
 
+static int d21x_ro(struct mmc_host *mmc)
+{
+	if (!IS_ENABLED(CONFIG_MMC_ARTINCHIP_D21X_WRITE))
+		return 1;
+	return mmc_host_can_gpio_ro(mmc) ? mmc_gpio_get_ro(mmc) : 0;
+}
+
 static void d21x_request(struct mmc_host *mmc, struct mmc_request *mrq)
 {
 	struct d21x_sd *sd = mmc_priv(mmc);
@@ -222,7 +245,7 @@ static void d21x_request(struct mmc_host *mmc, struct mmc_request *mrq)
 	cmd->error = sd->clock_error;
 	if (cmd->error)
 		goto done;
-	if (cmd->opcode == MMC_ERASE || (data && (data->flags & MMC_DATA_WRITE))) {
+	if (cmd->opcode == MMC_ERASE) {
 		cmd->error = -EROFS;
 		goto done;
 	}
@@ -237,15 +260,37 @@ static void d21x_request(struct mmc_host *mmc, struct mmc_request *mrq)
 			cmd->error = -EINVAL;
 			goto done;
 		}
+		if (data->flags & MMC_DATA_WRITE) {
+			unsigned int len = data->blocks * data->blksz;
+
+			if (d21x_ro(mmc)) {
+				cmd->error = -EROFS;
+				goto done;
+			}
+			if (data->blksz != 512 ||
+			    (cmd->opcode != MMC_WRITE_BLOCK &&
+			     cmd->opcode != MMC_WRITE_MULTIPLE_BLOCK)) {
+				cmd->error = -EOPNOTSUPP;
+				goto done;
+			}
+			if ((cmd->opcode == MMC_WRITE_BLOCK && data->blocks != 1) ||
+			    (cmd->opcode == MMC_WRITE_MULTIPLE_BLOCK && !stop)) {
+				cmd->error = -EINVAL;
+				goto done;
+			}
+			/* Stage the entire payload before putting the card in receive mode. */
+			if (sg_copy_to_buffer(data->sg, data->sg_len, sd->buf, len) != len) {
+				cmd->error = -EINVAL;
+				goto done;
+			}
+		}
 		writel(data->blocks, sd->base + BLOCKS);
 		writel(data->blksz, sd->base + BLKSIZE);
 	}
 	cmd->error = d21x_command(sd, cmd);
 	if (!cmd->error && data) {
-		data->error = d21x_read(sd, data);
-		/* Explicit CMD12 preserves the stop response and can abort an
-		 * incomplete read without waiting for the missing data.
-		 */
+		data->error = d21x_pio(sd, data);
+		/* Also issue CMD12 on failure to abort an incomplete transfer. */
 		if (stop)
 			stop->error = d21x_command(sd, stop);
 	}
@@ -256,11 +301,6 @@ static void d21x_request(struct mmc_host *mmc, struct mmc_request *mrq)
 	}
 done:
 	mmc_request_done(mmc, mrq);
-}
-
-static int d21x_ro(struct mmc_host *mmc)
-{
-	return 1;
 }
 
 static const struct mmc_host_ops d21x_ops = {
@@ -318,6 +358,9 @@ static int d21x_probe(struct platform_device *pdev)
 	ret = mmc_of_parse(mmc);
 	if (ret)
 		return ret;
+	/* Keep the block layer read-only even on slots without a WP pin. */
+	if (!IS_ENABLED(CONFIG_MMC_ARTINCHIP_D21X_WRITE))
+		mmc->caps2 &= ~MMC_CAP2_NO_WRITE_PROTECT;
 	platform_set_drvdata(pdev, mmc);
 	return mmc_add_host(mmc);
 }

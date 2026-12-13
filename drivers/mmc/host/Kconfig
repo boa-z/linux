@@ -807,9 +807,18 @@ config MMC_ARTINCHIP_D21X
 	select RESET_CONTROLLER
 	help
 	  Enable the SD host controller on ArtInChip D21x SoCs.
-	  Commands use interrupts and data is read through the PIO FIFO.
-	  This driver supports read-only SD memory cards on a 3.3 V bus.
+	  Commands use interrupts and data moves through the PIO FIFO.
+	  The 3.3 V SD memory slot is read-only by default.
 	  SDIO, eMMC and high-speed modes are not supported.
+
+config MMC_ARTINCHIP_D21X_WRITE
+	bool "Experimental ArtInChip D21x SD card writes"
+	depends on MMC_ARTINCHIP_D21X
+	help
+	  Enable single and multiple block PIO writes on D21x SD hosts.
+	  Use only on disposable media until data integrity and recovery
+	  have been verified on hardware. Erase remains unsupported.
+	  If unsure, say N.
 
 config MMC_DW
 	tristate "Synopsys DesignWare Memory Card Interface"
