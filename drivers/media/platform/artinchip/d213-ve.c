@@ -68,6 +68,7 @@ struct d213_ve {
 	struct completion done;
 	int irq;
 	atomic_t irq_armed;
+	u32 irq_status;
 	bool removed;
 	/* JPEG jobs across all file handles, protected by hw_lock. */
 	u64 jobs;
@@ -225,8 +226,19 @@ static void d213_mask_irq(struct d213_ve *ve)
 static irqreturn_t d213_irq(int irq, void *data)
 {
 	struct d213_ve *ve = data;
+	u32 status;
 
-	/* Deassert the source before PLIC completion can latch it again. */
+	/*
+	 * Save the cause for the worker and acknowledge it before the PLIC
+	 * completes this level interrupt. Only clear observed W1C bits so
+	 * an early interrupt cannot erase a later completion.
+	 */
+	status = readl(ve->base + JPG_STATUS) & JPG_ALL;
+	ve->irq_status = status;
+	if (status) {
+		writel(status, ve->base + JPG_STATUS);
+		readl(ve->base + JPG_STATUS);
+	}
 	writel(0, ve->base + VE_IRQ);
 	readl(ve->base + VE_IRQ);
 	d213_mask_irq(ve);
@@ -292,6 +304,7 @@ static int d213_decode(struct d213_ctx *ctx, struct d213_header *hdr,
 	writel(offset, base + JPG_OFFSET);
 	writel(2, base + JPG_SUB_CTRL);
 
+	ve->irq_status = 0;
 	reinit_completion(&ve->done);
 	writel(1, base + VE_IRQ);
 	writel(1, base + JPG_START);
@@ -308,7 +321,7 @@ static int d213_decode(struct d213_ctx *ctx, struct d213_header *hdr,
 	 * Never complete a frame on the IRQ alone. Poll before logging so a
 	 * slow serial console cannot hide the delay or skew the measurement.
 	 */
-	val = readl(base + JPG_STATUS);
+	val = ve->irq_status | readl(base + JPG_STATUS);
 	if (!ret && !(val & JPG_ALL)) {
 		ktime_t begin = ktime_get();
 		u32 initial = val;
