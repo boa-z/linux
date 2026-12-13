@@ -19,6 +19,7 @@
 #define OUTPUT_SET	0x14
 #define PIN_CFG(n)	(0x80 + 4 * (n))
 #define MUX		GENMASK(3, 0)
+#define DRIVE		GENMASK(6, 4)
 #define PULL		GENMASK(9, 8)
 #define TRIGGER		GENMASK(14, 12)
 #define INPUT_EN	BIT(16)
@@ -194,25 +195,41 @@ static const struct pinmux_ops d21x_mux_ops = {
 static int d21x_pinconf(struct pinctrl_dev *pctldev, unsigned int pin,
 			unsigned long *configs, unsigned int count)
 {
-	u32 pull;
+	static const u8 ohms[] = { 180, 90, 60, 45, 36, 30, 26, 23 };
+	u32 mask = 0, val = 0;
+	unsigned int i, j;
 
-	/* Each pin has a single bias field, with no drive resistance control. */
-	if (count != 1)
-		return -EINVAL;
-	switch (pinconf_to_config_param(configs[0])) {
-	case PIN_CONFIG_BIAS_DISABLE:
-		pull = 0;
-		break;
-	case PIN_CONFIG_BIAS_PULL_DOWN:
-	case PIN_CONFIG_BIAS_PULL_UP:
-		if (pinconf_to_config_argument(configs[0]) != 1)
+	for (i = 0; i < count; i++) {
+		enum pin_config_param param = pinconf_to_config_param(configs[i]);
+		u32 arg = pinconf_to_config_argument(configs[i]);
+		u32 field = PULL;
+
+		switch (param) {
+		case PIN_CONFIG_BIAS_DISABLE:
+			break;
+		case PIN_CONFIG_BIAS_PULL_DOWN:
+		case PIN_CONFIG_BIAS_PULL_UP:
+			if (arg != 1)
+				return -EINVAL;
+			val |= FIELD_PREP(PULL, param == PIN_CONFIG_BIAS_PULL_UP ? 3 : 2);
+			break;
+		case PIN_CONFIG_OUTPUT_IMPEDANCE_OHMS:
+			for (j = 0; j < ARRAY_SIZE(ohms); j++)
+				if (arg == ohms[j])
+					break;
+			if (j == ARRAY_SIZE(ohms))
+				return -EINVAL;
+			field = DRIVE;
+			val |= FIELD_PREP(DRIVE, j);
+			break;
+		default:
+			return -ENOTSUPP;
+		}
+		if (mask & field)
 			return -EINVAL;
-		pull = pinconf_to_config_param(configs[0]) == PIN_CONFIG_BIAS_PULL_UP ? 3 : 2;
-		break;
-	default:
-		return -ENOTSUPP;
+		mask |= field;
 	}
-	d21x_config(pinctrl_dev_get_drvdata(pctldev), pin, PULL, FIELD_PREP(PULL, pull));
+	d21x_config(pinctrl_dev_get_drvdata(pctldev), pin, mask, val);
 	return 0;
 }
 
