@@ -66,7 +66,7 @@ struct d213_ve {
 	struct mutex hw_lock;
 	struct completion done;
 	int irq;
-	u32 status;
+	atomic_t irq_armed;
 	bool removed;
 };
 
@@ -206,16 +206,20 @@ static void d213_load_tables(void __iomem *base, struct d213_header *hdr)
 	writel(0, base + JPG_HUFF_INFO);
 }
 
+/* The interrupt and the timeout can race. Mask the dedicated line once
+ * per job and keep it masked until the next JPEG has been started.
+ */
+static void d213_mask_irq(struct d213_ve *ve)
+{
+	if (atomic_xchg(&ve->irq_armed, 0))
+		disable_irq_nosync(ve->irq);
+}
+
 static irqreturn_t d213_irq(int irq, void *data)
 {
 	struct d213_ve *ve = data;
-	u32 status = readl(ve->base + JPG_STATUS) & JPG_ALL;
 
-	if (!status)
-		return IRQ_NONE;
-	writel(0, ve->base + VE_IRQ);
-	writel(status, ve->base + JPG_STATUS);
-	ve->status = status;
+	d213_mask_irq(ve);
 	complete(&ve->done);
 	return IRQ_HANDLED;
 }
@@ -279,15 +283,33 @@ static int d213_decode(struct d213_ctx *ctx, struct d213_header *hdr,
 	writel(2, base + JPG_SUB_CTRL);
 
 	reinit_completion(&ve->done);
-	enable_irq(ve->irq);
 	writel(1, base + VE_IRQ);
 	writel(1, base + JPG_START);
+	atomic_set(&ve->irq_armed, 1);
+	enable_irq(ve->irq);
 	if (!wait_for_completion_timeout(&ve->done, msecs_to_jiffies(1000)))
 		ret = -ETIMEDOUT;
-	else if (ve->status != JPG_DONE)
+	d213_mask_irq(ve);
+	synchronize_irq(ve->irq);
+
+	/* A pending level from the previous job can arrive before the new
+	 * status is valid. Never complete a frame on the IRQ alone.
+	 */
+	val = readl(base + JPG_STATUS);
+	if (!ret && !(val & JPG_ALL)) {
+		dev_warn_ratelimited(ve->dev, "JPEG IRQ before status: %#x\n", val);
+		ret = readl_poll_timeout(base + JPG_STATUS, val, val & JPG_ALL,
+					 50, 1000000);
+	}
+	if (!ret && (val & JPG_ALL) != JPG_DONE)
 		ret = -EIO;
+	if (ret)
+		dev_err_ratelimited(ve->dev, "JPEG failed: %d status=%#x busy=%#x irq=%#x\n",
+				    ret, val, readl(base + JPG_BUSY), readl(base + VE_IRQ));
+	/* Clear all JPEG causes before closing the top-level interrupt gate. */
+	writel(JPG_ALL, base + JPG_STATUS);
 	writel(0, base + VE_IRQ);
-	disable_irq(ve->irq);
+	readl(base + VE_IRQ);
 reset:
 	reset_control_assert(ve->rst);
 disable_clk:
