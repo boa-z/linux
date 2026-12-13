@@ -286,6 +286,11 @@ static void de_crtc_enable(struct drm_crtc *crtc, struct drm_atomic_commit *stat
 	int ret;
 
 	ret = clk_set_rate(de->pix, m->clock * 1000UL);
+	if (!ret && abs((long)clk_get_rate(de->pix) - m->clock * 1000L) > m->clock * 10L) {
+		drm_err(&de->drm, "pixel clock %lu Hz, requested %d kHz\n",
+			clk_get_rate(de->pix), m->clock);
+		ret = -ERANGE;
+	}
 	if (!ret)
 		ret = clk_prepare_enable(de->pix);
 	if (ret) {
