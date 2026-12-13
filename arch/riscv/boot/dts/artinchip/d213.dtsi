@@ -385,6 +385,10 @@
 				#address-cells = <1>;
 				#size-cells = <1>;
 
+				chipid: chipid@10 {
+					reg = <0x10 16>;
+				};
+
 				cp_version: cp-version@1c {
 					reg = <0x1c 4>;
 					bits = <20 6>;
@@ -393,6 +397,11 @@
 				temperature: temperature@24 {
 					reg = <0x24 4>;
 					bits = <16 4>;
+				};
+
+				ddr_config: ddr-config@26 {
+					reg = <0x26 1>;
+					bits = <4 4>;
 				};
 
 				ldo_trim: ldo-trim@28 {
