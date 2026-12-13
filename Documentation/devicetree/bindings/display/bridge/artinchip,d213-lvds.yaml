@@ -21,6 +21,10 @@ properties:
   reg:
     maxItems: 1
 
+  artinchip,syscfg:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: System controller providing the LVDS analog bias controls
+
   clocks:
     description: Gated LVDS serializer clock
     maxItems: 1
@@ -53,6 +57,7 @@ properties:
 required:
   - compatible
   - reg
+  - artinchip,syscfg
   - clocks
   - resets
   - ports
@@ -64,6 +69,7 @@ examples:
     lvds@18810000 {
         compatible = "artinchip,d213-lvds";
         reg = <0x18810000 0x1000>;
+        artinchip,syscfg = <&syscfg>;
         clocks = <&cmu 11>;
         resets = <&cmu 11>;
 
