@@ -11,9 +11,13 @@ maintainers:
 
 description: |
   The D213 SID controller shadows the eFuse bank at offset 0x200.
-  NVMEM offsets are relative to this shadow bank. The temperature
-  sensor uses the factory test revision, reference temperature trim,
-  LDO trim and a pair of packed 12-bit ADC codes.
+  Cell offsets are relative to the little-endian shadow bank. The
+  16-byte chip identifier starts at 0x10. Its last word includes the
+  factory test (CP) version in bits 25:20. The byte at 0x26 contains
+  the reference temperature trim in its low nibble and the DDR
+  configuration code in its high nibble. LDO trim and a pair of
+  packed 12-bit ADC codes occupy the low 8 bits at 0x28 and low
+  24 bits at 0x2c, respectively.
 
 allOf:
   - $ref: nvmem.yaml#
@@ -31,6 +35,9 @@ properties:
 
   resets:
     maxItems: 1
+
+  nvmem-layout:
+    $ref: /schemas/nvmem/layouts/fixed-layout.yaml#
 
 required:
   - compatible
@@ -53,6 +60,10 @@ examples:
             #address-cells = <1>;
             #size-cells = <1>;
 
+            chipid@10 {
+                reg = <0x10 16>;
+            };
+
             cp-version@1c {
                 reg = <0x1c 4>;
                 bits = <20 6>;
@@ -61,6 +72,11 @@ examples:
             temperature@24 {
                 reg = <0x24 4>;
                 bits = <16 4>;
+            };
+
+            ddr-config@26 {
+                reg = <0x26 1>;
+                bits = <4 4>;
             };
 
             ldo-trim@28 {
