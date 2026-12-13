@@ -11,7 +11,8 @@ maintainers:
 
 description: |
   Clock and reset specifiers use the same peripheral indices, defined in
-  dt-bindings/clock/artinchip,d213-cmu.h.
+  dt-bindings/clock/artinchip,d213-cmu.h. D213_CPU is a clock-only
+  specifier for the CPU clock selected by firmware.
 
 properties:
   compatible:
