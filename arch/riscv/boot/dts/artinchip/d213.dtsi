@@ -364,6 +364,15 @@
 			status = "disabled";
 		};
 
+		wdt: watchdog@19000000 {
+			compatible = "artinchip,d213-wdt";
+			reg = <0 0x19000000 0 0x1000>;
+			interrupts-extended = <&plic 64 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_WDT>;
+			resets = <&cmu D213_WDT>;
+			status = "disabled";
+		};
+
 		sid: efuse@19010000 {
 			compatible = "artinchip,d213-sid";
 			reg = <0 0x19010000 0 0x300>;
