@@ -114,6 +114,42 @@
 			status = "disabled";
 		};
 
+		spi1: spi@10410000 {
+			compatible = "artinchip,d213-spi";
+			reg = <0 0x10410000 0 0x1000>;
+			interrupts-extended = <&plic 45 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_SPI1>;
+			clock-names = "mod";
+			resets = <&cmu D213_SPI1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		spi2: spi@10420000 {
+			compatible = "artinchip,d213-spi";
+			reg = <0 0x10420000 0 0x1000>;
+			interrupts-extended = <&plic 42 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_SPI2>;
+			clock-names = "mod";
+			resets = <&cmu D213_SPI2>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		spi3: spi@10430000 {
+			compatible = "artinchip,d213-spi";
+			reg = <0 0x10430000 0 0x1000>;
+			interrupts-extended = <&plic 43 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_SPI3>;
+			clock-names = "mod";
+			resets = <&cmu D213_SPI3>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
 		sdmc1: mmc@10450000 {
 			compatible = "artinchip,d213-sdmc";
 			reg = <0 0x10450000 0 0x1000>;
