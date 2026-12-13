@@ -4,9 +4,11 @@
 #include <linux/clk.h>
 #include <linux/io.h>
 #include <linux/media-bus-format.h>
+#include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/of_graph.h>
 #include <linux/platform_device.h>
+#include <linux/regmap.h>
 #include <linux/reset.h>
 
 #include <drm/drm_atomic.h>
@@ -14,6 +16,9 @@
 #include <drm/drm_bridge.h>
 #include <drm/drm_panel.h>
 #include <drm/drm_print.h>
+
+#define SYSCFG_LDO30_CFG	0x20
+#define LVDS_IBIAS(link)	BIT(18 - (link))
 
 #define LVDS_CTRL		0x00
 #define LVDS_VESA_24		0
@@ -36,6 +41,7 @@ struct d21x_lvds {
 	struct drm_bridge bridge;
 	struct drm_bridge *next;
 	struct clk *clk;
+	struct regmap *syscfg;
 	struct reset_control *rst;
 	void __iomem *regs;
 	unsigned int link;
@@ -93,6 +99,13 @@ static void d21x_lvds_enable(struct drm_bridge *bridge,
 	struct drm_bridge_state *state = drm_atomic_get_new_bridge_state(commit, bridge);
 	u32 ctrl = d21x_lvds_mapping(state->output_bus_cfg.format) | LVDS_SYNC;
 	int ret;
+
+	/* Only change the bias for the connected link in the shared LDO. */
+	ret = regmap_set_bits(lvds->syscfg, SYSCFG_LDO30_CFG, LVDS_IBIAS(lvds->link));
+	if (ret) {
+		drm_err(bridge->dev, "LVDS bias enable failed: %d\n", ret);
+		return;
+	}
 
 	/* The CMU derives the serializer and pixel rates together. */
 	ret = reset_control_deassert(lvds->rst);
@@ -171,6 +184,10 @@ static int d21x_lvds_probe(struct platform_device *pdev)
 	lvds->regs = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(lvds->regs))
 		return PTR_ERR(lvds->regs);
+
+	lvds->syscfg = syscon_regmap_lookup_by_phandle(dev->of_node, "artinchip,syscfg");
+	if (IS_ERR(lvds->syscfg))
+		return dev_err_probe(dev, PTR_ERR(lvds->syscfg), "Missing LVDS bias control\n");
 
 	lvds->clk = devm_clk_get(dev, NULL);
 	if (IS_ERR(lvds->clk))

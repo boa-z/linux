@@ -38,6 +38,7 @@ config DRM_ARTINCHIP_D21X_LVDS
 	depends on OF && (ARCH_ARTINCHIP || COMPILE_TEST)
 	select DRM_KMS_HELPER
 	select DRM_PANEL_BRIDGE
+	select MFD_SYSCON
 	help
 	  Support the integrated LVDS serializer on ArtInChip D21x SoCs.
 	  Either physical output can drive a single-link LVDS panel.
