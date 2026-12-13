@@ -60,11 +60,17 @@
 #define DE_POLARITY		0x1f0
 #define  DE_HSYNC_HIGH		BIT(0)
 #define  DE_VSYNC_HIGH		BIT(1)
+#define DE_TIMING_DEBUG		0x1f4
 #define DE_UI_QOS		0x88c
 #define  DE_GREEN		GENMASK(31, 28)
 #define  DE_HIGH		GENMASK(25, 16)
 #define  DE_RED			GENMASK(15, 12)
 #define  DE_LOW			GENMASK(9, 0)
+
+#define DE_READ_CTRL		0x890
+#define  DE_OUTSTANDING		GENMASK(20, 16)
+#define  DE_URGENT_EN		BIT(15)
+#define  DE_URGENT_THRESHOLD	GENMASK(9, 0)
 
 #define DE_MAX_SIZE		2048
 #define DE_MIN_SIZE		64
@@ -78,6 +84,7 @@ struct aic_de {
 	void __iomem *base;
 	struct clk *pix;
 	int irq;
+	u32 frame_irqs;
 	bool running;
 };
 
@@ -188,9 +195,13 @@ static irqreturn_t de_irq(int irq, void *data)
 
 	writel(status, de->base + DE_IRQ_STATUS);
 	if (status & DE_UNDERFLOW)
-		drm_err_ratelimited(&de->drm, "scanout underflow\n");
-	if (status & DE_VBLANK)
+		drm_err_ratelimited(&de->drm,
+				    "scanout underflow: vblank IRQs=%u line=%#x status=%#x\n",
+				    de->frame_irqs, readl(de->base + DE_TIMING_DEBUG), status);
+	if (status & DE_VBLANK) {
+		de->frame_irqs++;
 		drm_crtc_handle_vblank(&de->crtc);
+	}
 
 	return IRQ_HANDLED;
 }
@@ -282,7 +293,7 @@ static void de_crtc_enable(struct drm_crtc *crtc, struct drm_atomic_commit *stat
 	const struct drm_display_mode *m = &crtc->state->adjusted_mode;
 	struct aic_de *de = to_de(crtc->dev);
 	u32 size = de_pair(m->hdisplay, m->vdisplay);
-	u32 polarity = 0;
+	u32 polarity = 0, fetch;
 	int ret;
 
 	ret = clk_set_rate(de->pix, m->clock * 1000UL);
@@ -314,14 +325,20 @@ static void de_crtc_enable(struct drm_crtc *crtc, struct drm_atomic_commit *stat
 	writel(FIELD_PREP(DE_PREFETCH_LINES, 2), de->base + DE_LINE_CTRL);
 	writel(DE_SOFT_RESET_EN, de->base + DE_WB_CTRL);
 
-	/* UI read channel watermarks in bytes for 32 and 64 32-bit pixels. */
-	writel(FIELD_PREP(DE_GREEN, 10) | FIELD_PREP(DE_HIGH, 256) |
-	       FIELD_PREP(DE_RED, 10) | FIELD_PREP(DE_LOW, 128), de->base + DE_UI_QOS);
+	/* Let the UI fetcher raise urgency before its FIFO drains. */
+	writel(FIELD_PREP(DE_GREEN, 13) | FIELD_PREP(DE_HIGH, 96) |
+	       FIELD_PREP(DE_RED, 13) | FIELD_PREP(DE_LOW, 64), de->base + DE_UI_QOS);
+	fetch = readl(de->base + DE_READ_CTRL);
+	fetch &= ~(DE_OUTSTANDING | DE_URGENT_THRESHOLD);
+	fetch |= FIELD_PREP(DE_OUTSTANDING, 31) | DE_URGENT_EN |
+		 FIELD_PREP(DE_URGENT_THRESHOLD, 64);
+	writel(fetch, de->base + DE_READ_CTRL);
 	writel(0, de->base + DE_VIDEO_CTRL);
 	writel(0, de->base + DE_BG_COLOR);
 	writel(size, de->base + DE_OUTPUT_SIZE);
 	writel(size, de->base + DE_UI_SIZE);
 	writel(0, de->base + DE_UI_OFFSET);
+	de->frame_irqs = 0;
 	writel(DE_VBLANK | DE_UNDERFLOW, de->base + DE_IRQ_STATUS);
 	writel(DE_UNDERFLOW, de->base + DE_IRQ_ENABLE);
 	de->running = true;
