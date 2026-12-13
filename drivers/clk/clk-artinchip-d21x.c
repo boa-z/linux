@@ -42,9 +42,24 @@
 static const u16 d21x_regs[] = {
 	[D213_GPIO] = 0x83c,
 	[D213_UART0] = 0x840,
+	[D213_UART1] = 0x844,
+	[D213_UART2] = 0x848,
+	[D213_UART3] = 0x84c,
+	[D213_UART4] = 0x850,
+	[D213_UART5] = 0x854,
+	[D213_UART6] = 0x858,
+	[D213_UART7] = 0x85c,
 	[D213_SPI0] = 0x460,
+	[D213_SPI1] = 0x464,
+	[D213_SPI2] = 0x468,
+	[D213_SPI3] = 0x46c,
 	[D213_DMA] = 0x410,
+	[D213_SDMC0] = 0x470,
 	[D213_SDMC1] = 0x474,
+	[D213_SDMC2] = 0x478,
+	[D213_I2C0] = 0x960,
+	[D213_I2C1] = 0x964,
+	[D213_I2C2] = 0x968,
 	[D213_I2C3] = 0x96c,
 	[D213_RTC] = 0x908,
 	[D213_USBH1] = 0x424,
@@ -522,6 +537,49 @@ static struct clk_hw *d21x_i2s(struct device *dev, struct d21x_cmu *cmu, unsigne
 			CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE, clk->reg, 8, 0, &cmu->lock);
 }
 
+struct d21x_module_desc {
+	unsigned int id;
+	const char *div;
+	const char *bus;
+	const char *name;
+};
+
+#define D21X_MODULE(_id, _name) { _id, _name "-div", _name "-bus", _name }
+
+static const struct d21x_module_desc d21x_uarts[] = {
+	D21X_MODULE(D213_UART0, "uart0"),
+	D21X_MODULE(D213_UART1, "uart1"),
+	D21X_MODULE(D213_UART2, "uart2"),
+	D21X_MODULE(D213_UART3, "uart3"),
+	D21X_MODULE(D213_UART4, "uart4"),
+	D21X_MODULE(D213_UART5, "uart5"),
+	D21X_MODULE(D213_UART6, "uart6"),
+	D21X_MODULE(D213_UART7, "uart7"),
+};
+
+static const struct d21x_module_desc d21x_storage[] = {
+	D21X_MODULE(D213_SPI0, "spi0"),
+	D21X_MODULE(D213_SPI1, "spi1"),
+	D21X_MODULE(D213_SPI2, "spi2"),
+	D21X_MODULE(D213_SPI3, "spi3"),
+	D21X_MODULE(D213_SDMC0, "sdmc0"),
+	D21X_MODULE(D213_SDMC1, "sdmc1"),
+	D21X_MODULE(D213_SDMC2, "sdmc2"),
+};
+
+static void d21x_register_modules(struct device *dev, struct d21x_cmu *cmu,
+				  struct clk_hw_onecell_data *data, struct clk_hw *parent,
+				  const struct d21x_module_desc *mods, unsigned int count)
+{
+	unsigned int i;
+
+	for (i = 0; i < count; i++) {
+		const struct d21x_module_desc *m = &mods[i];
+
+		data->hws[m->id] = d21x_module(dev, cmu, parent, m->id, m->div, m->bus, m->name);
+	}
+}
+
 static int d21x_cmu_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -571,8 +629,6 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 						      cmu->base + d21x_regs[D213_I2S1],
 						      12, 0, &cmu->lock);
 	/* D213 APB1 is wired directly to the 24 MHz oscillator. */
-	data->hws[D213_I2C3] = devm_clk_hw_register_gate_parent_data(dev, "i2c3", &osc, 0,
-			cmu->base + d21x_regs[D213_I2C3], 12, 0, &cmu->lock);
 	data->hws[D213_RTC] = devm_clk_hw_register_gate_parent_data(dev, "rtc", &losc, 0,
 			cmu->base + d21x_regs[D213_RTC], 12, 0, &cmu->lock);
 	data->hws[D213_USBH1] = devm_clk_hw_register_gate_parent_hw(dev, "usbh1", ahb, 0,
@@ -618,14 +674,18 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 			cmu->base + d21x_regs[D213_LVDS], 8, 0, &cmu->lock);
 	data->hws[D213_DMA] = devm_clk_hw_register_gate_parent_hw(dev, "dma", ahb, 0,
 			cmu->base + d21x_regs[D213_DMA], 12, 0, &cmu->lock);
-	data->hws[D213_SDMC1] = d21x_module(dev, cmu, fra0, D213_SDMC1, "sdmc1-div",
-					   "sdmc1-bus", "sdmc1");
 	data->hws[D213_GPIO] = devm_clk_hw_register_gate_parent_hw(dev, "gpio", apb, 0,
 			cmu->base + d21x_regs[D213_GPIO], 12, 0, &cmu->lock);
-	data->hws[D213_UART0] = d21x_module(dev, cmu, int1, D213_UART0, "uart0-div",
-					   "uart0-bus", "uart0");
-	data->hws[D213_SPI0] = d21x_module(dev, cmu, fra0, D213_SPI0, "spi0-div",
-					  "spi0-bus", "spi0");
+	data->hws[D213_I2C0] = devm_clk_hw_register_gate_parent_data(dev, "i2c0", &osc, 0,
+			cmu->base + d21x_regs[D213_I2C0], 12, 0, &cmu->lock);
+	data->hws[D213_I2C1] = devm_clk_hw_register_gate_parent_data(dev, "i2c1", &osc, 0,
+			cmu->base + d21x_regs[D213_I2C1], 12, 0, &cmu->lock);
+	data->hws[D213_I2C2] = devm_clk_hw_register_gate_parent_data(dev, "i2c2", &osc, 0,
+			cmu->base + d21x_regs[D213_I2C2], 12, 0, &cmu->lock);
+	data->hws[D213_I2C3] = devm_clk_hw_register_gate_parent_data(dev, "i2c3", &osc, 0,
+			cmu->base + d21x_regs[D213_I2C3], 12, 0, &cmu->lock);
+	d21x_register_modules(dev, cmu, data, int1, d21x_uarts, ARRAY_SIZE(d21x_uarts));
+	d21x_register_modules(dev, cmu, data, fra0, d21x_storage, ARRAY_SIZE(d21x_storage));
 	for (i = 0; i < data->num; i++)
 		if (IS_ERR(data->hws[i]))
 			return PTR_ERR(data->hws[i]);
