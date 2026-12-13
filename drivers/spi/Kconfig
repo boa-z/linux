@@ -1188,6 +1188,16 @@ config SPI_SUN6I
 	help
 	  This enables using the SPI controller on Allwinner A31 and ArtInChip D21x SoCs.
 
+config SPI_ARTINCHIP_D21X_TX_DMA
+	bool "Experimental ArtInChip D21x SPI transmit DMA"
+	depends on SPI_SUN6I && ARCH_ARTINCHIP && DMA_SUN6I
+	help
+	  Allow aligned, single-lane, transmit-only SPI transfers to use
+	  external DMA on ArtInChip D21x controllers. Use this for testing
+	  with disposable media until transmit timing has been verified on
+	  hardware. Receive DMA is independent of this option.
+	  If unsure, say N.
+
 config SPI_SUNPLUS_SP7021
 	tristate "Sunplus SP7021 SPI controller"
 	depends on SOC_SP7021 || COMPILE_TEST
