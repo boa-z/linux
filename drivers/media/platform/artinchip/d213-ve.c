@@ -219,6 +219,9 @@ static irqreturn_t d213_irq(int irq, void *data)
 {
 	struct d213_ve *ve = data;
 
+	/* Deassert the source before PLIC completion can latch it again. */
+	writel(0, ve->base + VE_IRQ);
+	readl(ve->base + VE_IRQ);
 	d213_mask_irq(ve);
 	complete(&ve->done);
 	return IRQ_HANDLED;
@@ -306,7 +309,7 @@ static int d213_decode(struct d213_ctx *ctx, struct d213_header *hdr,
 	if (ret)
 		dev_err_ratelimited(ve->dev, "JPEG failed: %d status=%#x busy=%#x irq=%#x\n",
 				    ret, val, readl(base + JPG_BUSY), readl(base + VE_IRQ));
-	/* Clear all JPEG causes before closing the top-level interrupt gate. */
+	/* Drain JPEG causes and close the gate even on timeout. */
 	writel(JPG_ALL, base + JPG_STATUS);
 	writel(0, base + VE_IRQ);
 	readl(base + VE_IRQ);
