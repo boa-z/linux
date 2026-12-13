@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/nvmem/artinchip,d213-sid.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: ArtInChip D213 SID eFuse controller
+
+maintainers:
+  - boa-z <boa-z@outlook.com>
+
+description: |
+  The D213 SID controller shadows the eFuse bank at offset 0x200.
+  NVMEM offsets are relative to this shadow bank. The temperature
+  sensor uses the factory test revision, reference temperature trim,
+  LDO trim and a pair of packed 12-bit ADC codes.
+
+allOf:
+  - $ref: nvmem.yaml#
+
+properties:
+  compatible:
+    const: artinchip,d213-sid
+
+  reg:
+    maxItems: 1
+    description: Controller registers including the 256-byte shadow bank.
+
+  clocks:
+    maxItems: 1
+
+  resets:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - resets
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    efuse@19010000 {
+        compatible = "artinchip,d213-sid";
+        reg = <0x19010000 0x300>;
+        clocks = <&cmu 29>;
+        resets = <&cmu 29>;
+
+        nvmem-layout {
+            compatible = "fixed-layout";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            cp-version@1c {
+                reg = <0x1c 4>;
+                bits = <20 6>;
+            };
+
+            temperature@24 {
+                reg = <0x24 4>;
+                bits = <16 4>;
+            };
+
+            ldo-trim@28 {
+                reg = <0x28 4>;
+                bits = <0 8>;
+            };
+
+            adc-codes@2c {
+                reg = <0x2c 4>;
+                bits = <0 24>;
+            };
+        };
+    };
