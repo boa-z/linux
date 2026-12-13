@@ -165,14 +165,13 @@ config NVMEM_APPLE_SPMI
 	  will be called apple-nvmem-spmi.
 
 config NVMEM_ARTINCHIP_D21X
-	tristate "ArtInChip D213 SID calibration data"
+	tristate "ArtInChip D213 SID identification and calibration data"
 	depends on ARCH_ARTINCHIP || COMPILE_TEST
 	depends on HAS_IOMEM
 	help
-	  Read factory temperature calibration from the D213 SID eFuse
-	  shadow registers through the NVMEM framework. The thermal
-	  sensor uses these values to convert ADC samples to temperatures.
-	  The driver exposes only the calibration fields and is read-only.
+	  Read the chip identifier, DDR configuration code and temperature
+	  calibration fields from the D213 SID shadow registers through
+	  the NVMEM framework. Access is read-only.
 
 	  If built as a module, it will be called artinchip-d213-sid.
 

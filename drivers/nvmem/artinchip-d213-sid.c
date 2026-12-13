@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* ArtInChip D213 SID temperature calibration */
+/* ArtInChip D213 SID identification and temperature calibration */
 
 #include <linux/bits.h>
 #include <linux/clk.h>
@@ -16,14 +16,18 @@
 
 /* Preserve fuse offsets, but never fetch unrelated words from the bank. */
 static const u32 d213_sid_masks[] = {
-	[0x1c / 4] = GENMASK(25, 20),	/* CP revision */
-	[0x24 / 4] = GENMASK(19, 16),	/* Reference temperature trim */
+	/* The last word of the 128-bit chip ID contains the CP version. */
+	[0x10 / 4 ... 0x1c / 4] = GENMASK(31, 0),
+	[0x24 / 4] = GENMASK(23, 16),	/* DDR code and reference temperature */
 	[0x28 / 4] = GENMASK(7, 0),	/* LDO trim */
 	[0x2c / 4] = GENMASK(23, 0),	/* Two 12-bit ADC codes */
 };
 
 static int d213_sid_read(void *priv, unsigned int offset, void *val, size_t bytes)
 {
+	if (offset > sizeof(d213_sid_masks) || bytes > sizeof(d213_sid_masks) - offset)
+		return -EINVAL;
+
 	memcpy(val, priv + offset, bytes);
 	return 0;
 }
@@ -40,8 +44,9 @@ static int d213_sid_probe(struct platform_device *pdev)
 		.root_only = true,
 		.reg_read = d213_sid_read,
 		.size = sizeof(d213_sid_masks),
-		.word_size = 4,
-		.stride = 4,
+		/* Only the cached copy is byte addressable. */
+		.word_size = 1,
+		.stride = 1,
 	};
 	struct reset_control *rst;
 	struct resource *res;
@@ -74,7 +79,7 @@ static int d213_sid_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "SID shadow not ready\n");
 
-	/* The factory trim is immutable. Gate the clock after taking a copy. */
+	/* The shadow data is immutable. Gate the clock after taking a copy. */
 	for (unsigned int i = 0; i < ARRAY_SIZE(d213_sid_masks); i++) {
 		if (!d213_sid_masks[i])
 			continue;
@@ -103,5 +108,5 @@ static struct platform_driver d213_sid_driver = {
 };
 module_platform_driver(d213_sid_driver);
 
-MODULE_DESCRIPTION("ArtInChip D213 SID temperature calibration");
+MODULE_DESCRIPTION("ArtInChip D213 SID identification and temperature calibration");
 MODULE_LICENSE("GPL");
