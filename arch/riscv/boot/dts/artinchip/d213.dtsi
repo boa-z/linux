@@ -150,12 +150,30 @@
 			status = "disabled";
 		};
 
+		sdmc0: mmc@10440000 {
+			compatible = "artinchip,d213-sdmc";
+			reg = <0 0x10440000 0 0x1000>;
+			interrupts-extended = <&plic 46 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_SDMC0>;
+			resets = <&cmu D213_SDMC0>;
+			status = "disabled";
+		};
+
 		sdmc1: mmc@10450000 {
 			compatible = "artinchip,d213-sdmc";
 			reg = <0 0x10450000 0 0x1000>;
 			interrupts-extended = <&plic 47 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cmu D213_SDMC1>;
 			resets = <&cmu D213_SDMC1>;
+			status = "disabled";
+		};
+
+		sdmc2: mmc@10460000 {
+			compatible = "artinchip,d213-sdmc";
+			reg = <0 0x10460000 0 0x1000>;
+			interrupts-extended = <&plic 48 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D213_SDMC2>;
+			resets = <&cmu D213_SDMC2>;
 			status = "disabled";
 		};
 
