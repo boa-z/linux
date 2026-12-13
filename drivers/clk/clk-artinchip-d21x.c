@@ -61,6 +61,7 @@ static const u16 d21x_regs[] = {
 	[D213_I2C1] = 0x964,
 	[D213_I2C2] = 0x968,
 	[D213_I2C3] = 0x96c,
+	[D213_WDT] = 0x20c,
 	[D213_RTC] = 0x908,
 	[D213_USBH1] = 0x424,
 	[D213_USBPHY1] = 0x434,
@@ -629,6 +630,13 @@ static int d21x_cmu_probe(struct platform_device *pdev)
 						      cmu->base + d21x_regs[D213_I2S1],
 						      12, 0, &cmu->lock);
 	/* D213 APB1 is wired directly to the 24 MHz oscillator. */
+	/* Leave firmware watchdogs running even without a Linux consumer. */
+	bus = devm_clk_hw_register_gate_parent_data(dev, "wdt-bus", &osc, CLK_IGNORE_UNUSED,
+			cmu->base + d21x_regs[D213_WDT], 12, 0, &cmu->lock);
+	if (IS_ERR(bus))
+		return PTR_ERR(bus);
+	data->hws[D213_WDT] = devm_clk_hw_register_gate_parent_hw(dev, "wdt", bus,
+			CLK_IGNORE_UNUSED, cmu->base + d21x_regs[D213_WDT], 8, 0, &cmu->lock);
 	data->hws[D213_RTC] = devm_clk_hw_register_gate_parent_data(dev, "rtc", &losc, 0,
 			cmu->base + d21x_regs[D213_RTC], 12, 0, &cmu->lock);
 	data->hws[D213_USBH1] = devm_clk_hw_register_gate_parent_hw(dev, "usbh1", ahb, 0,
