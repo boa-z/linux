@@ -33,4 +33,5 @@
 #define D213_I2S1_APB	25
 #define D213_DVP	26
 #define D213_PWM	27
+#define D213_CPU	28
 #endif
