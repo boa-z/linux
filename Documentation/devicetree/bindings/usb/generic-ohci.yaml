@@ -30,6 +30,7 @@ properties:
               - allwinner,sun8i-v3s-ohci
               - allwinner,sun9i-a80-ohci
               - allwinner,sun20i-d1-ohci
+              - artinchip,d213-ohci
               - brcm,bcm3384-ohci
               - brcm,bcm63268-ohci
               - brcm,bcm6328-ohci
@@ -174,6 +175,24 @@ required:
 
 allOf:
   - $ref: usb-hcd.yaml
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: artinchip,d213-ohci
+    then:
+      properties:
+        clocks:
+          maxItems: 1
+        resets:
+          maxItems: 1
+        phys:
+          maxItems: 1
+      required:
+        - clocks
+        - resets
+        - phys
+        - phy-names
   - if:
       properties:
         compatible:

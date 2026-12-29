@@ -30,6 +30,7 @@ properties:
               - allwinner,sun8i-v3s-ehci
               - allwinner,sun9i-a80-ehci
               - allwinner,sun20i-d1-ehci
+              - artinchip,d213-ehci
               - aspeed,ast2400-ehci
               - aspeed,ast2500-ehci
               - aspeed,ast2600-ehci
@@ -167,6 +168,24 @@ required:
 
 allOf:
   - $ref: usb-hcd.yaml
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: artinchip,d213-ehci
+    then:
+      properties:
+        clocks:
+          maxItems: 1
+        resets:
+          maxItems: 1
+        phys:
+          maxItems: 1
+      required:
+        - clocks
+        - resets
+        - phys
+        - phy-names
   - if:
       properties:
         compatible:
