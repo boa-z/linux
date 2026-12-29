@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/pwm/artinchip,d213-pwm.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: ArtInChip D213 PWM controller
+
+maintainers:
+  - boa-z <boa-z@outlook.com>
+
+description:
+  Each of four counters has two outputs, A and B, sharing its period and
+  prescaler. Outputs 0 to 3 select A on counters 0 to 3. Outputs 4 to 7
+  select B on the same counters in the same order.
+
+allOf:
+  - $ref: pwm.yaml#
+
+properties:
+  compatible:
+    const: artinchip,d213-pwm
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 1
+
+  resets:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  "#pwm-cells":
+    const: 3
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - resets
+  - interrupts
+  - "#pwm-cells"
+
+additionalProperties: false
+
+examples:
+  - |
+    pwm@19240000 {
+        compatible = "artinchip,d213-pwm";
+        reg = <0x19240000 0x1000>;
+        interrupts = <90 4>;
+        clocks = <&cmu 27>;
+        resets = <&cmu 27>;
+        #pwm-cells = <3>;
+    };
