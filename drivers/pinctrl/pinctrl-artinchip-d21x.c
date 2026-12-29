@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* ArtInChip D21x pin controller */
+/* ArtInChip D21x and D33x pin controllers */
 #include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/gpio/driver.h>
@@ -23,18 +23,31 @@
 #define TRIGGER		GENMASK(14, 12)
 #define INPUT_EN	BIT(16)
 #define OUTPUT_EN	BIT(17)
-#define IRQ_BANKS	6
-#define NPINS		112
-
-static const struct d21x_bank {
+struct d21x_bank {
 	char name;
 	u8 index;
 	u8 first;
 	u8 count;
-} banks[] = {
+};
+
+static const struct d21x_bank d213_banks[] = {
 	{ 'A', 0, 0, 12 }, { 'B', 1, 12, 12 }, { 'C', 2, 24, 8 },
 	{ 'D', 3, 32, 28 }, { 'E', 4, 60, 20 }, { 'F', 5, 80, 16 },
 	{ 'U', 14, 96, 4 }, { 'P', 15, 100, 12 },
+};
+
+static const struct d21x_bank d33x_banks[] = {
+	{ 'A', 0, 0, 20 }, { 'B', 1, 20, 12 }, { 'C', 2, 32, 8 },
+	{ 'D', 3, 40, 32 }, { 'E', 4, 72, 28 }, { 'F', 5, 100, 28 },
+	{ 'G', 6, 128, 4 }, { 'H', 7, 132, 2 },
+};
+
+struct d21x_soc {
+	const struct d21x_bank *banks;
+	const struct d21x_group *groups;
+	unsigned int nbanks;
+	unsigned int irq_banks;
+	unsigned int ngroups;
 };
 
 struct d21x_line {
@@ -48,10 +61,10 @@ struct d21x {
 	raw_spinlock_t lock;
 	struct gpio_chip gc;
 	struct pinctrl_desc desc;
-	struct pinctrl_pin_desc pins[NPINS];
-	struct d21x_line lines[NPINS];
-	unsigned int parents[IRQ_BANKS];
-	unsigned int map[NPINS];
+	const struct d21x_soc *soc;
+	struct d21x_line *lines;
+	unsigned int *parents;
+	unsigned int *map;
 };
 
 static void d21x_update(struct d21x *pc, void __iomem *reg, u32 mask, u32 val)
@@ -80,12 +93,14 @@ static const unsigned int i2c3_pins[] = { 10, 11 };
 static const unsigned int sdmc1_pins[] = { 24, 25, 26, 27, 28, 29, 30 };
 static const unsigned int spi0_pins[] = { 12, 13, 14, 15, 16, 17 };
 
-static const struct {
+struct d21x_group {
 	const char *name;
 	const unsigned int *pins;
 	unsigned int count;
 	u8 mux;
-} groups[] = {
+};
+
+static const struct d21x_group d213_groups[] = {
 	{ "uart0", uart0_pins, ARRAY_SIZE(uart0_pins), 5 },
 	{ "lvds1", lvds1_pins, ARRAY_SIZE(lvds1_pins), 3 },
 	{ "can0", can0_pins, ARRAY_SIZE(can0_pins), 4 },
@@ -97,21 +112,54 @@ static const struct {
 	{ "spi0", spi0_pins, ARRAY_SIZE(spi0_pins), 3 },
 };
 
+static const unsigned int d33x_spi0_pins[] = { 20, 21, 22, 23, 24, 25 };
+static const unsigned int d33x_sdmc1_pins[] = { 32, 33, 34, 35, 36, 37 };
+static const unsigned int d33x_i2c3_pins[] = { 46, 47 };
+
+static const struct d21x_group d33x_groups[] = {
+	{ "uart0", uart0_pins, ARRAY_SIZE(uart0_pins), 11 },
+	{ "spi0", d33x_spi0_pins, ARRAY_SIZE(d33x_spi0_pins), 3 },
+	{ "sdmc1", d33x_sdmc1_pins, ARRAY_SIZE(d33x_sdmc1_pins), 2 },
+	{ "i2c3", d33x_i2c3_pins, ARRAY_SIZE(d33x_i2c3_pins), 5 },
+};
+
+static const struct d21x_soc d213_soc = {
+	.banks = d213_banks,
+	.nbanks = ARRAY_SIZE(d213_banks),
+	.irq_banks = 6,
+	.groups = d213_groups,
+	.ngroups = ARRAY_SIZE(d213_groups),
+};
+
+static const struct d21x_soc d33x_soc = {
+	.banks = d33x_banks,
+	.nbanks = ARRAY_SIZE(d33x_banks),
+	.irq_banks = ARRAY_SIZE(d33x_banks),
+	.groups = d33x_groups,
+	.ngroups = ARRAY_SIZE(d33x_groups),
+};
+
 static int d21x_count(struct pinctrl_dev *pctldev)
 {
-	return ARRAY_SIZE(groups);
+	struct d21x *pc = pinctrl_dev_get_drvdata(pctldev);
+
+	return pc->soc->ngroups;
 }
 
 static const char *d21x_name(struct pinctrl_dev *pctldev, unsigned int id)
 {
-	return groups[id].name;
+	struct d21x *pc = pinctrl_dev_get_drvdata(pctldev);
+
+	return pc->soc->groups[id].name;
 }
 
 static int d21x_pins(struct pinctrl_dev *pctldev, unsigned int id,
 		     const unsigned int **pins, unsigned int *count)
 {
-	*pins = groups[id].pins;
-	*count = groups[id].count;
+	struct d21x *pc = pinctrl_dev_get_drvdata(pctldev);
+
+	*pins = pc->soc->groups[id].pins;
+	*count = pc->soc->groups[id].count;
 	return 0;
 }
 
@@ -127,7 +175,9 @@ static const struct pinctrl_ops d21x_pctl_ops = {
 static int d21x_groups(struct pinctrl_dev *pctldev, unsigned int func,
 		       const char * const **names, unsigned int *count)
 {
-	*names = &groups[func].name;
+	struct d21x *pc = pinctrl_dev_get_drvdata(pctldev);
+
+	*names = &pc->soc->groups[func].name;
 	*count = 1;
 	return 0;
 }
@@ -135,12 +185,13 @@ static int d21x_groups(struct pinctrl_dev *pctldev, unsigned int func,
 static int d21x_mux(struct pinctrl_dev *pctldev, unsigned int func, unsigned int group)
 {
 	struct d21x *pc = pinctrl_dev_get_drvdata(pctldev);
+	const struct d21x_group *mux = &pc->soc->groups[group];
 	unsigned int i;
 
 	if (func != group)
 		return -EINVAL;
-	for (i = 0; i < groups[group].count; i++)
-		d21x_config(pc, groups[group].pins[i], MUX, groups[group].mux);
+	for (i = 0; i < mux->count; i++)
+		d21x_config(pc, mux->pins[i], MUX, mux->mux);
 	return 0;
 }
 
@@ -319,12 +370,13 @@ static void d21x_handle(struct irq_desc *desc)
 	struct gpio_chip *gc = irq_desc_get_handler_data(desc);
 	struct irq_chip *chip = irq_desc_get_chip(desc);
 	struct d21x *pc = gpiochip_get_data(gc);
+	const struct d21x_bank *banks = pc->soc->banks;
 	unsigned long pending;
 	unsigned int i, pin;
 	void __iomem *bank;
 
 	chained_irq_enter(chip, desc);
-	for (i = 0; i < IRQ_BANKS; i++) {
+	for (i = 0; i < pc->soc->irq_banks; i++) {
 		if (pc->parents[i] != irq_desc_get_irq(desc))
 			continue;
 		bank = pc->base + banks[i].index * 0x100;
@@ -338,15 +390,21 @@ static void d21x_handle(struct irq_desc *desc)
 
 static void d21x_valid(struct gpio_chip *gc, unsigned long *mask, unsigned int count)
 {
-	bitmap_clear(mask, banks[IRQ_BANKS].first, count - banks[IRQ_BANKS].first);
+	struct d21x *pc = gpiochip_get_data(gc);
+	const struct d21x_bank *last = &pc->soc->banks[pc->soc->irq_banks - 1];
+	unsigned int end = last->first + last->count;
+
+	if (end < count)
+		bitmap_clear(mask, end, count - end);
 }
 
 static int d21x_irq_init_hw(struct gpio_chip *gc)
 {
 	struct d21x *pc = gpiochip_get_data(gc);
+	const struct d21x_bank *banks = pc->soc->banks;
 	unsigned int i;
 
-	for (i = 0; i < IRQ_BANKS; i++) {
+	for (i = 0; i < pc->soc->irq_banks; i++) {
 		void __iomem *bank = pc->base + banks[i].index * 0x100;
 
 		writel(0, bank + IRQ_EN);
@@ -363,6 +421,10 @@ static void d21x_assert_reset(void *data)
 static int d21x_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
+	const struct d21x_soc *soc = device_get_match_data(dev);
+	const struct d21x_bank *banks, *last;
+	unsigned int npins;
+	struct pinctrl_pin_desc *pins;
 	struct pinctrl_dev *pctldev;
 	struct reset_control *rst;
 	struct gpio_irq_chip *irq;
@@ -372,33 +434,48 @@ static int d21x_probe(struct platform_device *pdev)
 	struct d21x *pc;
 	int ret;
 
+	if (!soc)
+		return -ENODEV;
+	banks = soc->banks;
+	last = &banks[soc->nbanks - 1];
+	npins = last->first + last->count;
+
 	pc = devm_kzalloc(dev, sizeof(*pc), GFP_KERNEL);
 	if (!pc)
 		return -ENOMEM;
+
+	pc->soc = soc;
+	pins = devm_kcalloc(dev, npins, sizeof(*pins), GFP_KERNEL);
+	pc->lines = devm_kcalloc(dev, npins, sizeof(*pc->lines), GFP_KERNEL);
+	pc->parents = devm_kcalloc(dev, soc->irq_banks, sizeof(*pc->parents), GFP_KERNEL);
+	pc->map = devm_kcalloc(dev, npins, sizeof(*pc->map), GFP_KERNEL);
+	if (!pins || !pc->lines || !pc->parents || !pc->map)
+		return -ENOMEM;
+
 	pc->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(pc->base))
 		return PTR_ERR(pc->base);
 	raw_spin_lock_init(&pc->lock);
-	for (i = 0; i < IRQ_BANKS; i++) {
+	for (i = 0; i < pc->soc->irq_banks; i++) {
 		ret = platform_get_irq(pdev, i);
 		if (ret < 0)
 			return ret;
 		pc->parents[i] = ret;
 	}
 
-	for (i = 0; i < ARRAY_SIZE(banks); i++) {
+	for (i = 0; i < soc->nbanks; i++) {
 		void __iomem *bank = pc->base + banks[i].index * 0x100;
 
 		for (j = 0; j < banks[i].count; j++) {
 			n = banks[i].first + j;
 			pc->lines[n].bank = bank;
 			pc->lines[n].pin = j;
-			pc->pins[n].number = n;
-			pc->pins[n].name = devm_kasprintf(dev, GFP_KERNEL, "P%c%u",
-							 banks[i].name, j);
-			if (!pc->pins[n].name)
+			pins[n].number = n;
+			pins[n].name = devm_kasprintf(dev, GFP_KERNEL, "P%c%u",
+						      banks[i].name, j);
+			if (!pins[n].name)
 				return -ENOMEM;
-			if (i < IRQ_BANKS)
+			if (i < pc->soc->irq_banks)
 				pc->map[n] = pc->parents[i];
 		}
 	}
@@ -424,8 +501,8 @@ static int d21x_probe(struct platform_device *pdev)
 	}
 
 	pc->desc.name = dev_name(dev);
-	pc->desc.pins = pc->pins;
-	pc->desc.npins = NPINS;
+	pc->desc.pins = pins;
+	pc->desc.npins = npins;
 	pc->desc.pctlops = &d21x_pctl_ops;
 	pc->desc.pmxops = &d21x_mux_ops;
 	pc->desc.confops = &d21x_conf_ops;
@@ -437,7 +514,7 @@ static int d21x_probe(struct platform_device *pdev)
 	gc->label = dev_name(dev);
 	gc->parent = dev;
 	gc->base = -1;
-	gc->ngpio = NPINS;
+	gc->ngpio = npins;
 	gc->request = gpiochip_generic_request;
 	gc->free = gpiochip_generic_free;
 	gc->get_direction = d21x_direction;
@@ -450,7 +527,7 @@ static int d21x_probe(struct platform_device *pdev)
 	gpio_irq_chip_set_chip(irq, &d21x_irq);
 	irq->handler = handle_bad_irq;
 	irq->parent_handler = d21x_handle;
-	irq->num_parents = IRQ_BANKS;
+	irq->num_parents = soc->irq_banks;
 	irq->parents = pc->parents;
 	irq->map = pc->map;
 	irq->init_hw = d21x_irq_init_hw;
@@ -459,7 +536,8 @@ static int d21x_probe(struct platform_device *pdev)
 }
 
 static const struct of_device_id d21x_match[] = {
-	{ .compatible = "artinchip,d213-pinctrl" },
+	{ .compatible = "artinchip,d213-pinctrl", .data = &d213_soc },
+	{ .compatible = "artinchip,d33x-pinctrl", .data = &d33x_soc },
 	{ }
 };
 

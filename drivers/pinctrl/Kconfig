@@ -103,7 +103,7 @@ config PINCTRL_APPLE_GPIO
 	  will be called pinctrl-apple-gpio.
 
 config PINCTRL_ARTINCHIP_D21X
-	bool "ArtInChip D21x pin controller"
+	bool "ArtInChip D21x and D33x pin controller"
 	depends on OF && (ARCH_ARTINCHIP || COMPILE_TEST)
 	select GPIOLIB
 	select GPIOLIB_IRQCHIP
@@ -111,7 +111,7 @@ config PINCTRL_ARTINCHIP_D21X
 	select GENERIC_PINCONF
 	help
 	  Enable pin multiplexing, GPIO and bank interrupts for ArtInChip
-	  D21x SoCs. This driver configures the UART and storage pin
+	  D21x and D33x SoCs. This driver configures the UART and storage pin
 	  groups and routes interrupts from individual GPIO lines to
 	  the platform interrupt controller.
 
