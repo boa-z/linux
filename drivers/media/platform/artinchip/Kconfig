@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config VIDEO_ARTINCHIP_D213_VE
+	tristate "ArtInChip D213 video engine"
+	depends on V4L_MEM2MEM_DRIVERS && VIDEO_DEV && OF
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	select V4L2_MEM2MEM_DEV
+	select V4L2_JPEG_HELPER
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Memory-to-memory JPEG decoding on the ArtInChip D213 video engine.
+
+config VIDEO_ARTINCHIP_D213_GE
+	tristate "ArtInChip D213 graphics engine"
+	depends on V4L_MEM2MEM_DRIVERS && VIDEO_DEV && OF
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	select V4L2_MEM2MEM_DEV
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Memory-to-memory ARGB rotation and 2:1 downscaling on the
+	  ArtInChip D213 graphics engine.
+
+config VIDEO_ARTINCHIP_D213_DVP
+	tristate "ArtInChip D213 parallel video capture"
+	depends on V4L_PLATFORM_DRIVERS && VIDEO_DEV
+	depends on OF && HAS_DMA
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_FWNODE
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Capture progressive YUV video from the parallel digital video
+	  port on ArtInChip D213 SoCs. The module is called d213-dvp.
