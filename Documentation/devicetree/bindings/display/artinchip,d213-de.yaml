@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/artinchip,d213-de.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: ArtInChip D213 display engine
+
+maintainers:
+  - boa-z <boa-z@outlook.com>
+
+description:
+  The D213 display engine reads layers from memory and produces a single
+  timed pixel stream for a downstream display interface.
+
+properties:
+  compatible:
+    const: artinchip,d213-de
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    items:
+      - description: Display engine core clock
+      - description: Pixel clock
+
+  clock-names:
+    items:
+      - const: de
+      - const: pix
+
+  resets:
+    maxItems: 1
+
+  port:
+    $ref: /schemas/graph.yaml#/properties/port
+    description: Pixel output to the display interface
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - clocks
+  - clock-names
+  - resets
+  - port
+
+additionalProperties: false
+
+examples:
+  - |
+    display-controller@18a00000 {
+        compatible = "artinchip,d213-de";
+        reg = <0x18a00000 0x1000>;
+        interrupts = <59>;
+        clocks = <&cmu 9>, <&cmu 10>;
+        clock-names = "de", "pix";
+        resets = <&cmu 9>;
+
+        port {
+            de_out: endpoint {
+                remote-endpoint = <&lvds_in>;
+            };
+        };
+    };

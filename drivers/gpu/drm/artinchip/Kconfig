@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config DRM_ARTINCHIP
+	tristate "ArtInChip D213 display engine"
+	depends on DRM && OF && HAS_DMA
+	depends on ARCH_ARTINCHIP || COMPILE_TEST
+	select DRM_CLIENT_SELECTION
+	select DRM_KMS_HELPER
+	select DRM_DISPLAY_HELPER
+	select DRM_BRIDGE_CONNECTOR
+	select DRM_GEM_DMA_HELPER
+	select DRM_PANEL_BRIDGE
+	help
+	  Enable the display engine on the ArtInChip D213. The primary
+	  plane reads a linear RGB framebuffer from contiguous DMA memory.
+	  A downstream display interface bridge is required.
+
+	  If built as a module, it will be called artinchip-de.
