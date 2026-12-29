@@ -13,9 +13,13 @@ properties:
   $nodename:
     const: '/'
   compatible:
-    items:
-      - const: artinchip,d213ecv-demo-v4-0
-      - const: artinchip,d213
+    oneOf:
+      - items:
+          - const: artinchip,d213ecv-demo-v4-0
+          - const: artinchip,d213
+      - items:
+          - const: artinchip,d33x-demo132-nand
+          - const: artinchip,d33x
 
 additionalProperties: true
 ...
