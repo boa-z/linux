@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* ArtInChip D213 I2C controller */
+/* ArtInChip D213 and D33x I2C controller */
 
 #include <linux/clk.h>
 #include <linux/completion.h>
@@ -396,13 +396,14 @@ static int aic_i2c_probe(struct platform_device *pdev)
 	i2c->adap.retries = 3;
 	i2c->adap.dev.parent = dev;
 	device_set_node(&i2c->adap.dev, dev_fwnode(dev));
-	strscpy(i2c->adap.name, "ArtInChip D213 I2C");
+	strscpy(i2c->adap.name, device_get_match_data(dev) ?: "ArtInChip D213 I2C");
 	i2c_set_adapdata(&i2c->adap, i2c);
 	return devm_i2c_add_adapter(dev, &i2c->adap);
 }
 
 static const struct of_device_id aic_i2c_match[] = {
 	{ .compatible = "artinchip,d213-i2c" },
+	{ .compatible = "artinchip,d33x-i2c", .data = "ArtInChip D33x I2C" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, aic_i2c_match);
@@ -416,5 +417,5 @@ static struct platform_driver aic_i2c_driver = {
 };
 module_platform_driver(aic_i2c_driver);
 
-MODULE_DESCRIPTION("ArtInChip D213 I2C controller");
+MODULE_DESCRIPTION("ArtInChip D213 and D33x I2C controller");
 MODULE_LICENSE("GPL");
