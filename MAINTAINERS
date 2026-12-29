@@ -4138,12 +4138,16 @@ M:	Daoen Zeng <daoen.zeng@gmail.com>
 L:	linux-riscv@lists.infradead.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/clock/artinchip,d213-cmu.yaml
+F:	Documentation/devicetree/bindings/clock/artinchip,d33x-cmu.yaml
 F:	Documentation/devicetree/bindings/pinctrl/artinchip,d213-pinctrl.yaml
+F:	Documentation/devicetree/bindings/pinctrl/artinchip,d33x-pinctrl.yaml
 F:	Documentation/devicetree/bindings/riscv/artinchip.yaml
 F:	arch/riscv/boot/dts/artinchip/
 F:	drivers/clk/clk-artinchip-d21x.c
+F:	drivers/clk/clk-artinchip-d33x.c
 F:	drivers/pinctrl/pinctrl-artinchip-d21x.c
 F:	include/dt-bindings/clock/artinchip,d213-cmu.h
+F:	include/dt-bindings/clock/artinchip,d33x-cmu.h
 
 AS3645A LED FLASH CONTROLLER DRIVER
 M:	Sakari Ailus <sakari.ailus@iki.fi>
