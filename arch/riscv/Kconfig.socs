@@ -12,6 +12,16 @@ config ARCH_ANLOGIC
 	help
 	  This enables support for Anlogic SoC platform hardware.
 
+config ARCH_ARTINCHIP
+	bool "ArtInChip SoCs"
+	depends on 64BIT && MMU
+	select ERRATA_THEAD
+	help
+	  Enable support for 64-bit ArtInChip RISC-V application processors.
+	  This selects the T-Head errata infrastructure and allows platform
+	  drivers to be built into a multi-platform kernel. The device tree
+	  identifies the SoC and its peripheral controllers.
+
 config ARCH_ESWIN
 	bool "ESWIN SoCs"
 	help
