@@ -6,6 +6,7 @@
  */
 
 #include <linux/init.h>
+#include <linux/iopoll.h>
 #include <linux/mm.h>
 #include <linux/sched/task_stack.h>
 #include <asm/cpu_ops.h>
@@ -88,7 +89,13 @@ static bool sbi_cpu_is_stopped(unsigned int cpuid)
 	int rc;
 	unsigned long hartid = cpuid_to_hartid_map(cpuid);
 
-	rc = sbi_hsm_hart_get_status(hartid);
+	/*
+	 * The outgoing CPU reports dead before entering sbi_hart_stop().
+	 * Allow firmware to complete the stop before checking the final state.
+	 */
+	read_poll_timeout(sbi_hsm_hart_get_status, rc,
+			  rc != SBI_HSM_STATE_STARTED && rc != SBI_HSM_STATE_STOP_PENDING,
+			  1000, 100000, false, hartid);
 
 	if (rc != SBI_HSM_STATE_STOPPED) {
 		pr_warn("HART%lu isn't stopped; status %d\n", hartid, rc);
