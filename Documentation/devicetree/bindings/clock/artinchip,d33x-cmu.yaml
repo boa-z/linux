@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/clock/artinchip,d33x-cmu.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: ArtInChip D33x application clock management unit
+
+maintainers:
+  - Daoen Zeng <daoen.zeng@gmail.com>
+
+description: |
+  The application CMU provides peripheral clocks and resets in the same
+  registers. Both specifiers use the indices defined in
+  dt-bindings/clock/artinchip,d33x-cmu.h. The real-time subsystem has
+  its own clock controller.
+
+properties:
+  compatible:
+    const: artinchip,d33x-cmu
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    items:
+      - description: External 24 MHz oscillator
+
+  '#clock-cells':
+    const: 1
+
+  '#reset-cells':
+    const: 1
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - '#clock-cells'
+  - '#reset-cells'
+
+additionalProperties: false
+
+examples:
+  - |
+    clock-controller@18020000 {
+        compatible = "artinchip,d33x-cmu";
+        reg = <0x18020000 0x1000>;
+        clocks = <&osc24m>;
+        #clock-cells = <1>;
+        #reset-cells = <1>;
+    };
+...
