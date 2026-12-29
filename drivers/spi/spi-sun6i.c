@@ -958,6 +958,7 @@ static const struct of_device_id sun6i_spi_match[] = {
 	 */
 	{ .compatible = "allwinner,sun55i-a523-spi", .data = &sun50i_r329_spi_cfg },
 	{ .compatible = "artinchip,d213-spi", .data = &d21x_spi_cfg },
+	{ .compatible = "artinchip,d33x-spi", .data = &d21x_spi_cfg },
 	{}
 };
 MODULE_DEVICE_TABLE(of, sun6i_spi_match);
