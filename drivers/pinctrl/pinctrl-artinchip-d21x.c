@@ -9,7 +9,6 @@
 #include <linux/pinctrl/pinmux.h>
 #include <linux/platform_device.h>
 #include <linux/reset.h>
-#include <linux/string.h>
 
 #define INPUT_REG	0x00
 #define OUTPUT_REG	0x04
@@ -110,27 +109,12 @@ static const struct pinctrl_ops d21x_pctl_ops = {
 	.dt_free_map = pinconf_generic_dt_free_map,
 };
 
-static const char * const uart0_groups[] = { "uart0" };
-
-static const struct pinfunction functions[] = {
-	PINCTRL_PINFUNCTION("uart0", uart0_groups, ARRAY_SIZE(uart0_groups)),
-};
-
-static int d21x_function_count(struct pinctrl_dev *pctldev)
-{
-	return ARRAY_SIZE(functions);
-}
-
-static const char *d21x_function_name(struct pinctrl_dev *pctldev, unsigned int id)
-{
-	return functions[id].name;
-}
-
+/* Each mux function selects a single group with the same name. */
 static int d21x_groups(struct pinctrl_dev *pctldev, unsigned int func,
 		       const char * const **names, unsigned int *count)
 {
-	*names = functions[func].groups;
-	*count = functions[func].ngroups;
+	*names = &groups[func].name;
+	*count = 1;
 	return 0;
 }
 
@@ -139,8 +123,7 @@ static int d21x_mux(struct pinctrl_dev *pctldev, unsigned int func, unsigned int
 	struct d21x *pc = pinctrl_dev_get_drvdata(pctldev);
 	unsigned int i;
 
-	if (match_string(functions[func].groups, functions[func].ngroups,
-			 groups[group].name) < 0)
+	if (func != group)
 		return -EINVAL;
 	for (i = 0; i < groups[group].count; i++)
 		d21x_config(pc, groups[group].pins[i], MUX, groups[group].mux);
@@ -155,8 +138,8 @@ static int d21x_request(struct pinctrl_dev *pctldev, struct pinctrl_gpio_range *
 }
 
 static const struct pinmux_ops d21x_mux_ops = {
-	.get_functions_count = d21x_function_count,
-	.get_function_name = d21x_function_name,
+	.get_functions_count = d21x_count,
+	.get_function_name = d21x_name,
 	.get_function_groups = d21x_groups,
 	.set_mux = d21x_mux,
 	.gpio_request_enable = d21x_request,
