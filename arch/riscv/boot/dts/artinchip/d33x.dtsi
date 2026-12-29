@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+#include <dt-bindings/clock/artinchip,d33x-cmu.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <4000000>;
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "thead,c907", "riscv";
+			reg = <0>;
+			mmu-type = "riscv,sv39";
+			riscv,isa-base = "rv64i";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c",
+					       "zicbom", "zicsr", "zifencei",
+					       "sscofpmf", "sstc", "svpbmt";
+			riscv,cbom-block-size = <64>;
+
+			cpu0_intc: interrupt-controller {
+				compatible = "riscv,cpu-intc";
+				interrupt-controller;
+				#interrupt-cells = <1>;
+			};
+		};
+
+		cpu@1 {
+			device_type = "cpu";
+			compatible = "thead,c907", "riscv";
+			reg = <1>;
+			mmu-type = "riscv,sv39";
+			riscv,isa-base = "rv64i";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c",
+					       "zicbom", "zicsr", "zifencei",
+					       "sscofpmf", "sstc", "svpbmt";
+			riscv,cbom-block-size = <64>;
+
+			cpu1_intc: interrupt-controller {
+				compatible = "riscv,cpu-intc";
+				interrupt-controller;
+				#interrupt-cells = <1>;
+			};
+		};
+	};
+
+	osc24m: clock-24000000 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24000000>;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		dma-noncoherent;
+
+		spi0: spi@10400000 {
+			compatible = "artinchip,d33x-spi";
+			reg = <0 0x10400000 0 0x1000>;
+			interrupts-extended = <&plic 80 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_SPI0>;
+			clock-names = "mod";
+			resets = <&cmu D33X_SPI0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		spi1: spi@10401000 {
+			compatible = "artinchip,d33x-spi";
+			reg = <0 0x10401000 0 0x1000>;
+			interrupts-extended = <&plic 81 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_SPI1>;
+			clock-names = "mod";
+			resets = <&cmu D33X_SPI1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		spi2: spi@10402000 {
+			compatible = "artinchip,d33x-spi";
+			reg = <0 0x10402000 0 0x1000>;
+			interrupts-extended = <&plic 82 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_SPI2>;
+			clock-names = "mod";
+			resets = <&cmu D33X_SPI2>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		spi3: spi@10403000 {
+			compatible = "artinchip,d33x-spi";
+			reg = <0 0x10403000 0 0x1000>;
+			interrupts-extended = <&plic 83 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_SPI3>;
+			clock-names = "mod";
+			resets = <&cmu D33X_SPI3>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		sdmc0: mmc@10440000 {
+			compatible = "artinchip,d33x-sdmc";
+			reg = <0 0x10440000 0 0x1000>;
+			interrupts-extended = <&plic 84 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_SDMC0>;
+			resets = <&cmu D33X_SDMC0>;
+			status = "disabled";
+		};
+
+		sdmc1: mmc@10450000 {
+			compatible = "artinchip,d33x-sdmc";
+			reg = <0 0x10450000 0 0x1000>;
+			interrupts-extended = <&plic 85 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_SDMC1>;
+			resets = <&cmu D33X_SDMC1>;
+			status = "disabled";
+		};
+
+		sdmc2: mmc@10460000 {
+			compatible = "artinchip,d33x-sdmc";
+			reg = <0 0x10460000 0 0x1000>;
+			interrupts-extended = <&plic 86 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_SDMC2>;
+			resets = <&cmu D33X_SDMC2>;
+			status = "disabled";
+		};
+
+		pinctrl: pinctrl@10700000 {
+			compatible = "artinchip,d33x-pinctrl";
+			reg = <0 0x10700000 0 0x4000>;
+			clocks = <&cmu D33X_GPIO>;
+			resets = <&cmu D33X_GPIO>;
+			interrupt-parent = <&plic>;
+			interrupts = <100 IRQ_TYPE_LEVEL_HIGH>, <101 IRQ_TYPE_LEVEL_HIGH>,
+				     <102 IRQ_TYPE_LEVEL_HIGH>, <103 IRQ_TYPE_LEVEL_HIGH>,
+				     <104 IRQ_TYPE_LEVEL_HIGH>, <105 IRQ_TYPE_LEVEL_HIGH>,
+				     <106 IRQ_TYPE_LEVEL_HIGH>, <107 IRQ_TYPE_LEVEL_HIGH>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pinctrl 0 0 134>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			#address-cells = <0>;
+
+			uart0_pins: uart0-pins {
+				function = "uart0";
+				groups = "uart0";
+			};
+
+			spi0_pins: spi0-pins {
+				function = "spi0";
+				groups = "spi0";
+			};
+
+			sdmc1_pins: sdmc1-pins {
+				function = "sdmc1";
+				groups = "sdmc1";
+			};
+
+			i2c3_pins: i2c3-pins {
+				function = "i2c3";
+				groups = "i2c3";
+			};
+		};
+
+		cmu: clock-controller@18020000 {
+			compatible = "artinchip,d33x-cmu";
+			reg = <0 0x18020000 0 0x1000>;
+			clocks = <&osc24m>;
+			#clock-cells = <1>;
+			#reset-cells = <1>;
+		};
+
+		uart0: serial@18710000 {
+			compatible = "ns16550a";
+			reg = <0 0x18710000 0 0x400>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clocks = <&cmu D33X_UART0>;
+			resets = <&cmu D33X_UART0>;
+			interrupts-extended = <&plic 120 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		i2c0: i2c@19220000 {
+			compatible = "artinchip,d33x-i2c";
+			reg = <0 0x19220000 0 0x400>;
+			interrupts-extended = <&plic 140 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_I2C0>;
+			resets = <&cmu D33X_I2C0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c1: i2c@19221000 {
+			compatible = "artinchip,d33x-i2c";
+			reg = <0 0x19221000 0 0x400>;
+			interrupts-extended = <&plic 141 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_I2C1>;
+			resets = <&cmu D33X_I2C1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c2: i2c@19222000 {
+			compatible = "artinchip,d33x-i2c";
+			reg = <0 0x19222000 0 0x400>;
+			interrupts-extended = <&plic 142 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_I2C2>;
+			resets = <&cmu D33X_I2C2>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c3: i2c@19223000 {
+			compatible = "artinchip,d33x-i2c";
+			reg = <0 0x19223000 0 0x400>;
+			interrupts-extended = <&plic 143 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_I2C3>;
+			resets = <&cmu D33X_I2C3>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		plic: interrupt-controller@20000000 {
+			compatible = "artinchip,d33x-plic", "thead,c900-plic";
+			reg = <0 0x20000000 0 0x300000>;
+			#interrupt-cells = <2>;
+			#address-cells = <0>;
+			interrupt-controller;
+			interrupts-extended = <&cpu0_intc 11>, <&cpu0_intc 9>,
+					      <&cpu1_intc 11>, <&cpu1_intc 9>;
+			riscv,ndev = <159>;
+		};
+
+		clint@24000000 {
+			compatible = "artinchip,d33x-clint", "thead,c900-clint";
+			reg = <0 0x24000000 0 0x10000>;
+			interrupts-extended = <&cpu0_intc 3>, <&cpu0_intc 7>,
+					      <&cpu1_intc 3>, <&cpu1_intc 7>;
+		};
+	};
+};

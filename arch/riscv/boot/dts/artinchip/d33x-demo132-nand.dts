@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+/dts-v1/;
+
+#include "d33x.dtsi"
+
+/ {
+	model = "ArtInChip D33x Demo132 NAND";
+	compatible = "artinchip,d33x-demo132-nand", "artinchip,d33x";
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x08000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/* Firmware and shared buffers for the E907 subsystem. */
+		memory@40100000 {
+			reg = <0 0x40100000 0 0x100000>;
+			no-map;
+		};
+	};
+};
+
+&i2c3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c3_pins>;
+	i2c-sda-hold-time-ns = <700>;
+	status = "okay";
+};
+
+&sdmc1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&sdmc1_pins>;
+	bus-width = <4>;
+	max-frequency = <12500000>;
+	broken-cd;
+	no-mmc;
+	no-sdio;
+	status = "okay";
+};
+
+&spi0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi0_pins>;
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		spi-max-frequency = <20000000>;
+	};
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pins>;
+	status = "okay";
+};
