@@ -318,8 +318,8 @@ config COMMON_CLK_ARTINCHIP_D21X
 	help
 	  Register the D21x peripheral clocks and reset lines. The PLLs
 	  and shared bus clocks are configured by the boot firmware.
-	  Enable this for the D213 to provide clocks to the UART
-	  and GPIO controllers without changing the shared PLLs.
+	  Enable this for the D213 to provide clocks to the UART, GPIO
+	  and storage controllers without changing the shared PLLs.
 
 config COMMON_CLK_AXI_CLKGEN
 	tristate "AXI clkgen driver"
