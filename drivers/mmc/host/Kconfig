@@ -803,11 +803,11 @@ config MMC_CAVIUM_THUNDERX
 	  the module will be called thunderx_mmc.ko.
 
 config MMC_ARTINCHIP_D21X
-	bool "ArtInChip D21x SD card controller"
+	bool "ArtInChip D21x and D33x SD card controller"
 	depends on OF && (ARCH_ARTINCHIP || COMPILE_TEST)
 	select RESET_CONTROLLER
 	help
-	  Enable the SD host controller on ArtInChip D21x SoCs.
+	  Enable the SD host controller on ArtInChip D21x and D33x SoCs.
 	  Commands use interrupts and data moves through the PIO FIFO.
 	  The 3.3 V SD memory slot is read-only by default.
 	  SDIO, eMMC and high-speed modes are not supported.

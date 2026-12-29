@@ -380,6 +380,7 @@ static void d21x_remove(struct platform_device *pdev)
 
 static const struct of_device_id d21x_match[] = {
 	{ .compatible = "artinchip,d213-sdmc" },
+	{ .compatible = "artinchip,d33x-sdmc" },
 	{ }
 };
 
