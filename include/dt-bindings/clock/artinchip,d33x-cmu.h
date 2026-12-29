@@ -23,5 +23,6 @@
 #define D33X_I2C1	17
 #define D33X_I2C2	18
 #define D33X_I2C3	19
+#define D33X_WDT	20
 
 #endif
