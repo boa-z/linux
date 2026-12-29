@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/pinctrl/artinchip,d33x-pinctrl.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: ArtInChip D33x application pin multiplexer and GPIO controller
+
+maintainers:
+  - Daoen Zeng <daoen.zeng@gmail.com>
+
+description: |
+  GPIO and interrupt specifiers contain a linear pin number and flags.
+  Banks A through H start at 0, 20, 32, 40, 72, 100, 128 and 132.
+  The real-time domain has a separate pin controller.
+
+allOf:
+  - $ref: pinctrl.yaml#
+
+properties:
+  compatible:
+    const: artinchip,d33x-pinctrl
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 1
+
+  resets:
+    maxItems: 1
+
+  interrupts:
+    description: One interrupt per application bank in order from A to H
+    minItems: 8
+    maxItems: 8
+
+  gpio-controller: true
+  '#gpio-cells':
+    const: 2
+
+  gpio-ranges:
+    maxItems: 1
+
+  interrupt-controller: true
+  '#interrupt-cells':
+    const: 2
+
+  '#address-cells':
+    const: 0
+
+patternProperties:
+  '-pins$':
+    type: object
+    additionalProperties: false
+    properties:
+      function:
+        enum: [uart0, spi0, sdmc1, i2c3]
+      groups:
+        maxItems: 1
+    required:
+      - function
+      - groups
+    oneOf:
+      - properties:
+          function:
+            const: uart0
+          groups:
+            items:
+              - const: uart0
+      - properties:
+          function:
+            const: spi0
+          groups:
+            items:
+              - const: spi0
+      - properties:
+          function:
+            const: sdmc1
+          groups:
+            items:
+              - const: sdmc1
+      - properties:
+          function:
+            const: i2c3
+          groups:
+            items:
+              - const: i2c3
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - resets
+  - interrupts
+  - gpio-controller
+  - '#gpio-cells'
+  - gpio-ranges
+  - interrupt-controller
+  - '#interrupt-cells'
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    pinctrl: pinctrl@10700000 {
+        compatible = "artinchip,d33x-pinctrl";
+        reg = <0x10700000 0x4000>;
+        clocks = <&cmu 15>;
+        resets = <&cmu 15>;
+        interrupts = <100>, <101>, <102>, <103>, <104>, <105>, <106>, <107>;
+        gpio-controller;
+        #gpio-cells = <2>;
+        gpio-ranges = <&pinctrl 0 0 134>;
+        interrupt-controller;
+        #interrupt-cells = <2>;
+        #address-cells = <0>;
+
+        uart0-pins {
+            function = "uart0";
+            groups = "uart0";
+        };
+    };
+...
