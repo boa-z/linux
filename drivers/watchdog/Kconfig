@@ -2163,12 +2163,12 @@ config WATCHDOG_RTAS
 # RISC-V Architecture
 
 config ARTINCHIP_D21X_WDT
-	tristate "ArtInChip D21x watchdog"
+	tristate "ArtInChip D21x and D33x watchdog"
 	depends on ARCH_ARTINCHIP || COMPILE_TEST
 	depends on COMMON_CLK && RESET_CONTROLLER
 	select WATCHDOG_CORE
 	help
-	  Enable the watchdog on ArtInChip D213. Its four configurations
+	  Enable the watchdog on ArtInChip D213 and D33x. Four configurations
 	  share one counter, exposed as one watchdog with a pretimeout IRQ.
 	  The watchdog also provides a fallback system restart handler.
 	  The module is called artinchip-d21x-wdt.
