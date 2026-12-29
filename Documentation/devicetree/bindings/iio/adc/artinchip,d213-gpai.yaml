@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/iio/adc/artinchip,d213-gpai.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: ArtInChip D213 general purpose analog inputs
+
+maintainers:
+  - boa-z <boa-z@outlook.com>
+
+description:
+  The eight single-ended inputs use a 12-bit converter shared with other
+  analog functions through the ADC interface. Only describe wired channels.
+
+properties:
+  compatible:
+    const: artinchip,d213-gpai
+  reg:
+    maxItems: 1
+  interrupts:
+    maxItems: 1
+  clocks:
+    items:
+      - description: GPAI peripheral bus
+      - description: Shared ADC interface
+  clock-names:
+    items:
+      - const: bus
+      - const: adc
+  resets:
+    maxItems: 2
+  reset-names:
+    items:
+      - const: bus
+      - const: adc
+  vref-supply: true
+  '#io-channel-cells':
+    const: 1
+  '#address-cells':
+    const: 1
+  '#size-cells':
+    const: 0
+
+patternProperties:
+  '^channel@[0-7]$':
+    type: object
+    $ref: adc.yaml#
+    properties:
+      reg:
+        maximum: 7
+    required:
+      - reg
+    additionalProperties: false
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - clocks
+  - clock-names
+  - resets
+  - reset-names
+  - vref-supply
+  - '#io-channel-cells'
+  - '#address-cells'
+  - '#size-cells'
+
+additionalProperties: false
+
+examples:
+  - |
+    adc@19251000 {
+        compatible = "artinchip,d213-gpai";
+        reg = <0x19251000 0x1000>;
+        interrupts = <92>;
+        clocks = <&cmu 20>, <&cmu 19>;
+        clock-names = "bus", "adc";
+        resets = <&cmu 20>, <&cmu 19>;
+        reset-names = "bus", "adc";
+        vref-supply = <&vref>;
+        #io-channel-cells = <1>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        channel@6 {
+            reg = <6>;
+        };
+    };
