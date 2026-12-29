@@ -193,6 +193,15 @@
 			status = "disabled";
 		};
 
+		wdt: watchdog@19000000 {
+			compatible = "artinchip,d33x-wdt", "artinchip,d213-wdt";
+			reg = <0 0x19000000 0 0x1000>;
+			interrupts-extended = <&plic 139 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu D33X_WDT>;
+			resets = <&cmu D33X_WDT>;
+			status = "disabled";
+		};
+
 		i2c0: i2c@19220000 {
 			compatible = "artinchip,d33x-i2c";
 			reg = <0 0x19220000 0 0x400>;
