@@ -9,6 +9,10 @@
 #include <dt-bindings/clock/artinchip,d33x-cmu.h>
 
 #define AHB_CLK		0x110
+#define WDT_CLK		0x20c
+#define WRITE_CFG	0xfe8
+#define WRITE_KEY	(0xa1cU << 20)
+#define WRITE_GRANTED	BIT(16)
 #define PLL_INT1	0xf10
 #define PLL_FRA0	0xf80
 #define PLL_N		GENMASK(15, 8)
@@ -25,6 +29,7 @@
 
 struct d33x_cmu {
 	struct reset_controller_dev rc;
+	struct clk_hw wdt;
 	void __iomem *base;
 	/* Gates, divider and reset share a register for each module. */
 	spinlock_t lock;
@@ -63,20 +68,69 @@ static const struct d33x_module d33x_modules[] = {
 	[D33X_I2C1] = { .name = "i2c1", .offset = 0x964, .bus_gate = APB_GATE },
 	[D33X_I2C2] = { .name = "i2c2", .offset = 0x968, .bus_gate = APB_GATE },
 	[D33X_I2C3] = { .name = "i2c3", .offset = 0x96c, .bus_gate = APB_GATE },
+	[D33X_WDT] = { .name = "wdt", .offset = WDT_CLK },
+};
+
+static int d33x_update(struct d33x_cmu *cmu, u16 offset, u32 mask, bool set)
+{
+	void __iomem *reg = cmu->base + offset;
+	unsigned long flags;
+	u32 old, val;
+	int ret = 0;
+
+	spin_lock_irqsave(&cmu->lock, flags);
+	old = readl(reg);
+	val = set ? old | mask : old & ~mask;
+	if (val == old)
+		goto out;
+
+	/* A grant covers only the next CMU write, including reset changes. */
+	if (offset == WDT_CLK) {
+		writel(WRITE_KEY | offset, cmu->base + WRITE_CFG);
+		if (!(readl(cmu->base + WRITE_CFG) & WRITE_GRANTED)) {
+			ret = -EACCES;
+			goto out;
+		}
+	}
+	writel(val, reg);
+	/* Firmware can permanently lock the watchdog clock register. */
+	if (offset == WDT_CLK && ((readl(reg) ^ val) & mask))
+		ret = -EACCES;
+out:
+	spin_unlock_irqrestore(&cmu->lock, flags);
+	return ret;
+}
+
+#define WDT_GATES	(BIT(APB_GATE) | BIT(MOD_GATE))
+
+static int d33x_wdt_enable(struct clk_hw *hw)
+{
+	return d33x_update(container_of(hw, struct d33x_cmu, wdt), WDT_CLK, WDT_GATES, true);
+}
+
+static void d33x_wdt_disable(struct clk_hw *hw)
+{
+	d33x_update(container_of(hw, struct d33x_cmu, wdt), WDT_CLK, WDT_GATES, false);
+}
+
+static int d33x_wdt_is_enabled(struct clk_hw *hw)
+{
+	struct d33x_cmu *cmu = container_of(hw, struct d33x_cmu, wdt);
+
+	return (readl(cmu->base + WDT_CLK) & WDT_GATES) == WDT_GATES;
+}
+
+static const struct clk_ops d33x_wdt_ops = {
+	.enable = d33x_wdt_enable,
+	.disable = d33x_wdt_disable,
+	.is_enabled = d33x_wdt_is_enabled,
 };
 
 static int d33x_reset_set(struct reset_controller_dev *rc, unsigned long id, bool assert)
 {
 	struct d33x_cmu *cmu = container_of(rc, struct d33x_cmu, rc);
-	void __iomem *reg = cmu->base + d33x_modules[id].offset;
-	unsigned long flags;
-	u32 val;
 
-	spin_lock_irqsave(&cmu->lock, flags);
-	val = readl(reg);
-	writel(assert ? val & ~RESET_N : val | RESET_N, reg);
-	spin_unlock_irqrestore(&cmu->lock, flags);
-	return 0;
+	return d33x_update(cmu, d33x_modules[id].offset, RESET_N, !assert);
 }
 
 static int d33x_assert(struct reset_controller_dev *rc, unsigned long id)
@@ -191,7 +245,15 @@ static int d33x_cmu_probe(struct platform_device *pdev)
 		const struct d33x_module *mod = &d33x_modules[i];
 		struct clk_hw *parent;
 
-		if (mod->div) {
+		if (i == D33X_WDT) {
+			/* Gate the APB interface and preserve the firmware tick source. */
+			cmu->wdt.init = CLK_HW_INIT_HW(mod->name, apb, &d33x_wdt_ops,
+						       CLK_IGNORE_UNUSED);
+			ret = devm_clk_hw_register(dev, &cmu->wdt);
+			if (ret)
+				return ret;
+			data->hws[i] = &cmu->wdt;
+		} else if (mod->div) {
 			parent = mod->bus_gate == APB_GATE ? int1 : fra0;
 			data->hws[i] = d33x_register_module(dev, cmu, mod, parent);
 		} else {
