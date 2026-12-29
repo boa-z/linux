@@ -321,6 +321,16 @@ config COMMON_CLK_ARTINCHIP_D21X
 	  Enable this for the D213 to provide clocks to the UART, GPIO
 	  and storage controllers without changing the shared PLLs.
 
+config COMMON_CLK_ARTINCHIP_D33X
+	bool "ArtInChip D33x application clock and reset controller"
+	depends on OF && (ARCH_ARTINCHIP || COMPILE_TEST)
+	select RESET_CONTROLLER
+	help
+	  Provide clock dividers, gates and resets for the D33x application
+	  UART, SPI, SD, GPIO and I2C blocks using firmware-programmed PLLs.
+	  The boot loader must initialize the shared PLLs before Linux
+	  takes over the application processors and their peripherals.
+
 config COMMON_CLK_AXI_CLKGEN
 	tristate "AXI clkgen driver"
 	depends on HAS_IOMEM || COMPILE_TEST

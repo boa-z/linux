@@ -188,3 +188,4 @@ obj-$(CONFIG_COMMON_CLK_ZTE)		+= zte/
 obj-$(CONFIG_ARCH_ZYNQ)			+= zynq/
 obj-$(CONFIG_COMMON_CLK_ZYNQMP)         += zynqmp/
 obj-$(CONFIG_COMMON_CLK_ARTINCHIP_D21X) += clk-artinchip-d21x.o
+obj-$(CONFIG_COMMON_CLK_ARTINCHIP_D33X) += clk-artinchip-d33x.o
