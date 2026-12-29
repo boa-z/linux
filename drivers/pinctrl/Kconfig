@@ -111,8 +111,8 @@ config PINCTRL_ARTINCHIP_D21X
 	select GENERIC_PINCONF
 	help
 	  Enable pin multiplexing, GPIO and bank interrupts for ArtInChip
-	  D21x SoCs. This driver configures the console UART
-	  pins and routes interrupts from individual GPIO lines to
+	  D21x SoCs. This driver configures the UART and storage pin
+	  groups and routes interrupts from individual GPIO lines to
 	  the platform interrupt controller.
 
 config PINCTRL_ARTPEC6

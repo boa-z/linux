@@ -18,15 +18,13 @@
 #define OUTPUT_SET	0x14
 #define PIN_CFG(n)	(0x80 + 4 * (n))
 #define MUX		GENMASK(3, 0)
+#define DRIVE		GENMASK(6, 4)
 #define PULL		GENMASK(9, 8)
 #define TRIGGER		GENMASK(14, 12)
 #define INPUT_EN	BIT(16)
 #define OUTPUT_EN	BIT(17)
 #define IRQ_BANKS	6
-#define NGPIO		100
-/* Keep PD0 at offset 32. The D213 has no PC7 (manual, table 11-36). */
-#define PC7_OFFSET	31
-#define NPINS		(NGPIO - 1)
+#define NPINS		112
 
 static const struct d21x_bank {
 	char name;
@@ -34,9 +32,9 @@ static const struct d21x_bank {
 	u8 first;
 	u8 count;
 } banks[] = {
-	{ 'A', 0, 0, 12 }, { 'B', 1, 12, 12 }, { 'C', 2, 24, 7 },
+	{ 'A', 0, 0, 12 }, { 'B', 1, 12, 12 }, { 'C', 2, 24, 8 },
 	{ 'D', 3, 32, 28 }, { 'E', 4, 60, 20 }, { 'F', 5, 80, 16 },
-	{ 'U', 14, 96, 4 },
+	{ 'U', 14, 96, 4 }, { 'P', 15, 100, 12 },
 };
 
 struct d21x_line {
@@ -51,9 +49,9 @@ struct d21x {
 	struct gpio_chip gc;
 	struct pinctrl_desc desc;
 	struct pinctrl_pin_desc pins[NPINS];
-	struct d21x_line lines[NGPIO];
+	struct d21x_line lines[NPINS];
 	unsigned int parents[IRQ_BANKS];
-	unsigned int map[NGPIO];
+	unsigned int map[NPINS];
 };
 
 static void d21x_update(struct d21x *pc, void __iomem *reg, u32 mask, u32 val)
@@ -73,6 +71,14 @@ static void d21x_config(struct d21x *pc, unsigned int offset, u32 mask, u32 val)
 }
 
 static const unsigned int uart0_pins[] = { 0, 1 };
+static const unsigned int lvds1_pins[] = { 40, 41, 42, 43, 44, 45, 46, 47, 48, 49 };
+static const unsigned int can0_pins[] = { 76, 77 };
+static const unsigned int can1_pins[] = { 78, 79 };
+static const unsigned int rmii0_pins[] = { 60, 61, 62, 63, 64, 65, 67, 68, 69 };
+static const unsigned int clkout2_pins[] = { 70 };
+static const unsigned int i2c3_pins[] = { 10, 11 };
+static const unsigned int sdmc1_pins[] = { 24, 25, 26, 27, 28, 29, 30 };
+static const unsigned int spi0_pins[] = { 12, 13, 14, 15, 16, 17 };
 
 static const struct {
 	const char *name;
@@ -81,6 +87,14 @@ static const struct {
 	u8 mux;
 } groups[] = {
 	{ "uart0", uart0_pins, ARRAY_SIZE(uart0_pins), 5 },
+	{ "lvds1", lvds1_pins, ARRAY_SIZE(lvds1_pins), 3 },
+	{ "can0", can0_pins, ARRAY_SIZE(can0_pins), 4 },
+	{ "can1", can1_pins, ARRAY_SIZE(can1_pins), 4 },
+	{ "rmii0", rmii0_pins, ARRAY_SIZE(rmii0_pins), 6 },
+	{ "clkout2", clkout2_pins, ARRAY_SIZE(clkout2_pins), 6 },
+	{ "i2c3", i2c3_pins, ARRAY_SIZE(i2c3_pins), 4 },
+	{ "sdmc1", sdmc1_pins, ARRAY_SIZE(sdmc1_pins), 2 },
+	{ "spi0", spi0_pins, ARRAY_SIZE(spi0_pins), 3 },
 };
 
 static int d21x_count(struct pinctrl_dev *pctldev)
@@ -149,25 +163,41 @@ static const struct pinmux_ops d21x_mux_ops = {
 static int d21x_pinconf(struct pinctrl_dev *pctldev, unsigned int pin,
 			unsigned long *configs, unsigned int count)
 {
-	u32 pull;
+	static const u8 ohms[] = { 180, 90, 60, 45, 36, 30, 26, 23 };
+	u32 mask = 0, val = 0;
+	unsigned int i, j;
 
-	/* Each pin has a single bias field, with no drive resistance control. */
-	if (count != 1)
-		return -EINVAL;
-	switch (pinconf_to_config_param(configs[0])) {
-	case PIN_CONFIG_BIAS_DISABLE:
-		pull = 0;
-		break;
-	case PIN_CONFIG_BIAS_PULL_DOWN:
-	case PIN_CONFIG_BIAS_PULL_UP:
-		if (pinconf_to_config_argument(configs[0]) != 1)
+	for (i = 0; i < count; i++) {
+		enum pin_config_param param = pinconf_to_config_param(configs[i]);
+		u32 arg = pinconf_to_config_argument(configs[i]);
+		u32 field = PULL;
+
+		switch (param) {
+		case PIN_CONFIG_BIAS_DISABLE:
+			break;
+		case PIN_CONFIG_BIAS_PULL_DOWN:
+		case PIN_CONFIG_BIAS_PULL_UP:
+			if (arg != 1)
+				return -EINVAL;
+			val |= FIELD_PREP(PULL, param == PIN_CONFIG_BIAS_PULL_UP ? 3 : 2);
+			break;
+		case PIN_CONFIG_OUTPUT_IMPEDANCE_OHMS:
+			for (j = 0; j < ARRAY_SIZE(ohms); j++)
+				if (arg == ohms[j])
+					break;
+			if (j == ARRAY_SIZE(ohms))
+				return -EINVAL;
+			field = DRIVE;
+			val |= FIELD_PREP(DRIVE, j);
+			break;
+		default:
+			return -ENOTSUPP;
+		}
+		if (mask & field)
 			return -EINVAL;
-		pull = pinconf_to_config_param(configs[0]) == PIN_CONFIG_BIAS_PULL_UP ? 3 : 2;
-		break;
-	default:
-		return -ENOTSUPP;
+		mask |= field;
 	}
-	d21x_config(pinctrl_dev_get_drvdata(pctldev), pin, PULL, FIELD_PREP(PULL, pull));
+	d21x_config(pinctrl_dev_get_drvdata(pctldev), pin, mask, val);
 	return 0;
 }
 
@@ -306,15 +336,8 @@ static void d21x_handle(struct irq_desc *desc)
 	chained_irq_exit(chip, desc);
 }
 
-static int d21x_valid_gpio(struct gpio_chip *gc, unsigned long *mask, unsigned int count)
-{
-	__clear_bit(PC7_OFFSET, mask);
-	return 0;
-}
-
 static void d21x_valid(struct gpio_chip *gc, unsigned long *mask, unsigned int count)
 {
-	__clear_bit(PC7_OFFSET, mask);
 	bitmap_clear(mask, banks[IRQ_BANKS].first, count - banks[IRQ_BANKS].first);
 }
 
@@ -344,7 +367,7 @@ static int d21x_probe(struct platform_device *pdev)
 	struct reset_control *rst;
 	struct gpio_irq_chip *irq;
 	struct gpio_chip *gc;
-	unsigned int i, j, n, pin = 0;
+	unsigned int i, j, n;
 	struct clk *clk;
 	struct d21x *pc;
 	int ret;
@@ -370,12 +393,11 @@ static int d21x_probe(struct platform_device *pdev)
 			n = banks[i].first + j;
 			pc->lines[n].bank = bank;
 			pc->lines[n].pin = j;
-			pc->pins[pin].number = n;
-			pc->pins[pin].name = devm_kasprintf(dev, GFP_KERNEL, "P%c%u",
-							    banks[i].name, j);
-			if (!pc->pins[pin].name)
+			pc->pins[n].number = n;
+			pc->pins[n].name = devm_kasprintf(dev, GFP_KERNEL, "P%c%u",
+							 banks[i].name, j);
+			if (!pc->pins[n].name)
 				return -ENOMEM;
-			pin++;
 			if (i < IRQ_BANKS)
 				pc->map[n] = pc->parents[i];
 		}
@@ -415,8 +437,7 @@ static int d21x_probe(struct platform_device *pdev)
 	gc->label = dev_name(dev);
 	gc->parent = dev;
 	gc->base = -1;
-	gc->ngpio = NGPIO;
-	gc->init_valid_mask = d21x_valid_gpio;
+	gc->ngpio = NPINS;
 	gc->request = gpiochip_generic_request;
 	gc->free = gpiochip_generic_free;
 	gc->get_direction = d21x_direction;
