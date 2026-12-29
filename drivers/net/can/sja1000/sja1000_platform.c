@@ -17,6 +17,7 @@
 #include <linux/clk.h>
 #include <linux/io.h>
 #include <linux/of.h>
+#include <linux/reset.h>
 
 #include "sja1000.h"
 
@@ -31,6 +32,8 @@ MODULE_LICENSE("GPL v2");
 
 struct sja1000_of_data {
 	size_t  priv_sz;
+	bool    direct_clock;
+	bool    needs_reset;
 	void    (*init)(struct sja1000_priv *priv, struct device_node *of);
 };
 
@@ -106,6 +109,43 @@ static void sp_technologic_init(struct sja1000_priv *priv, struct device_node *o
 static void sp_rzn1_init(struct sja1000_priv *priv, struct device_node *of)
 {
 	priv->flags = SJA1000_QUIRK_NO_CDR_REG | SJA1000_QUIRK_RESET_ON_OVERRUN;
+}
+
+/* D213 registers are 32 bits wide with data in the low byte. */
+static u8 sp_d213_read_reg(const struct sja1000_priv *priv, int reg)
+{
+	void __iomem *addr = priv->reg_base + reg * 4;
+	u8 val = readl(addr);
+
+	/* Present the core with SJA1000 read-to-clear interrupt semantics.
+	 * Acknowledge only observed bits, before the TX queue can restart.
+	 * Pending RX data keeps RI asserted until the FIFO is drained.
+	 */
+	if (reg == SJA1000_IR && val)
+		writel(val, addr);
+
+	return val;
+}
+
+static void sp_d213_write_reg(const struct sja1000_priv *priv, int reg, u8 val)
+{
+	/* The integrated controller has no output control register. */
+	if (reg == SJA1000_OCR)
+		return;
+
+	if (reg == SJA1000_MOD && !(val & MOD_RM) &&
+	    (priv->can.ctrlmode & CAN_CTRLMODE_LOOPBACK))
+		val |= MOD_STM;
+
+	writel(val, priv->reg_base + reg * 4);
+}
+
+static void sp_d213_init(struct sja1000_priv *priv, struct device_node *of)
+{
+	priv->flags = SJA1000_QUIRK_NO_CDR_REG;
+	priv->read_reg = sp_d213_read_reg;
+	priv->write_reg = sp_d213_write_reg;
+	priv->can.ctrlmode_supported &= ~CAN_CTRLMODE_PRESUME_ACK;
 }
 
 static void sp_populate(struct sja1000_priv *priv,
@@ -203,7 +243,14 @@ static struct sja1000_of_data renesas_data = {
 	.init = sp_rzn1_init,
 };
 
+static const struct sja1000_of_data d213_data = {
+	.direct_clock = true,
+	.needs_reset = true,
+	.init = sp_d213_init,
+};
+
 static const struct of_device_id sp_of_table[] = {
+	{ .compatible = "artinchip,d213-can", .data = &d213_data, },
 	{ .compatible = "nxp,sja1000", .data = NULL, },
 	{ .compatible = "renesas,rzn1-sja1000", .data = &renesas_data, },
 	{ .compatible = "technologic,sja1000", .data = &technologic_data, },
@@ -220,7 +267,7 @@ static int sp_probe(struct platform_device *pdev)
 	struct resource *res_mem, *res_irq = NULL;
 	struct sja1000_platform_data *pdata;
 	struct device_node *of = pdev->dev.of_node;
-	const struct sja1000_of_data *of_data = NULL;
+	const struct sja1000_of_data *of_data = device_get_match_data(&pdev->dev);
 	size_t priv_sz = 0;
 	struct clk *clk;
 
@@ -239,17 +286,28 @@ static int sp_probe(struct platform_device *pdev)
 		if (irq < 0)
 			return irq;
 
-		clk = devm_clk_get_optional_enabled(&pdev->dev, NULL);
+		if (of_data && of_data->direct_clock)
+			clk = devm_clk_get_enabled(&pdev->dev, NULL);
+		else
+			clk = devm_clk_get_optional_enabled(&pdev->dev, NULL);
 		if (IS_ERR(clk))
 			return dev_err_probe(&pdev->dev, PTR_ERR(clk),
 					     "CAN clk operation failed");
+
+		if (of_data && of_data->needs_reset) {
+			struct reset_control *rst;
+
+			rst = devm_reset_control_get_exclusive_deasserted(&pdev->dev, NULL);
+			if (IS_ERR(rst))
+				return dev_err_probe(&pdev->dev, PTR_ERR(rst),
+						     "cannot release CAN reset\n");
+		}
 	} else {
 		res_irq = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
 		if (!res_irq)
 			return -ENODEV;
 	}
 
-	of_data = device_get_match_data(&pdev->dev);
 	if (of_data)
 		priv_sz = of_data->priv_sz;
 
@@ -275,7 +333,9 @@ static int sp_probe(struct platform_device *pdev)
 
 	if (of) {
 		if (clk) {
-			priv->can.clock.freq  = clk_get_rate(clk) / 2;
+			priv->can.clock.freq = clk_get_rate(clk);
+			if (!of_data || !of_data->direct_clock)
+				priv->can.clock.freq /= 2;
 			if (!priv->can.clock.freq) {
 				err = -EINVAL;
 				dev_err(&pdev->dev, "Zero CAN clk rate");
